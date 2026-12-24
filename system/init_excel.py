@@ -143,7 +143,7 @@ def create_tournament_excel(file_path=DEFAULT_EXCEL_PATH):
     headers_lb = [
         "Hạng", "Tên Đội",
         "Điểm Hạng", "Điểm Kill", "TỔNG ĐIỂM",
-        "Tổng Kill", "Tổng Damage"
+        "Tổng Kill", "Số Top 1"
     ]
 
     for col_idx, h in enumerate(headers_lb, start=1):
@@ -195,11 +195,10 @@ def create_tournament_excel(file_path=DEFAULT_EXCEL_PATH):
         c6.font = font_regular
         c6.border = thin_border
 
-        # Total Damage: sum column K in Matches
-        c7 = ws_board.cell(row=row, column=7, value=f'=IF(B{row}="", 0, SUMIF(Matches!C:C, B{row}, Matches!K:K))')
-        c7.alignment = Alignment(horizontal="right")
+        # Wins (Top 1 count): authentic tie-breaker for Custom Games
+        c7 = ws_board.cell(row=row, column=7, value=f'=IF(B{row}="", 0, COUNTIFS(Matches!C:C, B{row}, Matches!D:D, 1))')
+        c7.alignment = Alignment(horizontal="center")
         c7.font = font_regular
-        c7.number_format = '#,##0'
         c7.border = thin_border
 
     # ==========================================

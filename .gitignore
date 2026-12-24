@@ -1,1 +1,6 @@
 doc/
+system/config.json
+system/tournament.json
+system/__pycache__/
+system/backups/
+system/python/

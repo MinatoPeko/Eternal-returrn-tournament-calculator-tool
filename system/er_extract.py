@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import csv
+import re
 import glob
 import shutil
 import datetime
@@ -14,8 +15,223 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(SCRIPT_DIR)
 CONFIG_FILE = os.path.join(SCRIPT_DIR, "config.json")
 BASE_URL = "https://open-api.bser.io/v1"
-DEFAULT_GAME_CSV = r"D:\SteamLibrary\steamapps\common\Eternal Return\GameResult_.csv"
+DEFAULT_GAME_CSV = ""
 MATCHES_ARCHIVE_DIR = os.path.join(SCRIPT_DIR, "matches")
+RANK_POINTS_TABLE = {1: 10, 2: 7, 3: 5, 4: 4, 5: 3, 6: 2, 7: 1, 8: 0}
+
+
+def find_game_csv(configured_path=""):
+    """Tự động dò tìm file GameResult_.csv của Eternal Return trên mọi ổ đĩa Steam."""
+    candidates = []
+    if configured_path:
+        candidates.append(configured_path)
+
+    # 1. Dò qua Windows Registry của Steam và libraryfolders.vdf
+    steam_roots = []
+    try:
+        import winreg
+        for hive, subkey, val_name in (
+            (winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+        ):
+            try:
+                with winreg.OpenKey(hive, subkey) as key:
+                    val, _ = winreg.QueryValueEx(key, val_name)
+                    if val:
+                        steam_roots.append(os.path.normpath(val))
+            except OSError:
+                pass
+    except ImportError:
+        pass
+
+    library_roots = list(steam_roots)
+    for root in steam_roots:
+        vdf_path = os.path.join(root, "steamapps", "libraryfolders.vdf")
+        if os.path.exists(vdf_path):
+            try:
+                with open(vdf_path, "r", encoding="utf-8", errors="ignore") as f:
+                    for match in re.findall(r'"path"\s+"([^"]+)"', f.read()):
+                        lib = os.path.normpath(match.replace("\\\\", "\\"))
+                        if lib not in library_roots:
+                            library_roots.append(lib)
+            except OSError:
+                pass
+
+    for lib in library_roots:
+        candidates.append(os.path.join(lib, "steamapps", "common", "Eternal Return", "GameResult_.csv"))
+
+    # 2. Quét các đường dẫn phổ biến trên tất cả ổ đĩa Windows
+    rel_paths = (
+        r"SteamLibrary\steamapps\common\Eternal Return\GameResult_.csv",
+        r"Program Files (x86)\Steam\steamapps\common\Eternal Return\GameResult_.csv",
+        r"Program Files\Steam\steamapps\common\Eternal Return\GameResult_.csv",
+        r"Steam\steamapps\common\Eternal Return\GameResult_.csv",
+        r"Games\Eternal Return\GameResult_.csv",
+    )
+    for drive_code in range(ord("C"), ord("Z") + 1):
+        drive = f"{chr(drive_code)}:\\"
+        if os.path.exists(drive):
+            for rel in rel_paths:
+                candidates.append(os.path.join(drive, rel))
+
+    seen = set()
+    for path in candidates:
+        norm = os.path.normcase(os.path.normpath(path))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def get_imported_matches(excel_path):
+    """Đọc danh sách các trận (round_label, game_id) đã được nhập vào sheet Matches (theo thứ tự)."""
+    if not os.path.exists(excel_path):
+        return []
+    result = []
+    seen = set()
+    try:
+        wb = openpyxl.load_workbook(excel_path, data_only=True)
+        if "Matches" in wb.sheetnames:
+            ws = wb["Matches"]
+            for r in range(4, ws.max_row + 1):
+                gid = ws.cell(row=r, column=2).value
+                if gid is None or not str(gid).strip():
+                    continue
+                gid_str = str(gid).strip()
+                rlabel = str(ws.cell(row=r, column=1).value or "").strip()
+                key = (rlabel, gid_str)
+                if key not in seen:
+                    seen.add(key)
+                    result.append(key)
+        wb.close()
+    except Exception:
+        pass
+    return result
+
+
+def load_roster_rows(excel_path):
+    """Đọc toàn bộ 8 dòng Roster để hiển thị/chỉnh sửa trong GUI."""
+    rows = []
+    if os.path.exists(excel_path):
+        wb = openpyxl.load_workbook(excel_path, data_only=True)
+        if "Roster" in wb.sheetnames:
+            ws = wb["Roster"]
+            for i in range(8):
+                r = i + 4
+                tid = str(ws.cell(row=r, column=1).value or f"T{i + 1}").strip()
+                vals = [str(ws.cell(row=r, column=c).value or "").strip() for c in range(2, 7)]
+                rows.append([tid] + vals)
+        wb.close()
+    while len(rows) < 8:
+        rows.append([f"T{len(rows) + 1}", "", "", "", "", ""])
+    return rows[:8]
+
+
+def save_roster_rows(excel_path, rows):
+    """Ghi lại 8 dòng Roster vào Excel và cập nhật Leaderboard tương ứng."""
+    wb = openpyxl.load_workbook(excel_path)
+    if "Roster" not in wb.sheetnames:
+        wb.close()
+        raise ValueError("File Excel thiếu sheet 'Roster'.")
+    ws = wb["Roster"]
+    headers_roster = [
+        "Team ID", "Tên Đội (Team Name)",
+        "Tuyển thủ 1 (IGN)", "Tuyển thủ 2 (IGN)", "Tuyển thủ 3 (IGN)",
+        "Thành viên dự bị (IGN)"
+    ]
+    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    font_header = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
+    for col_idx, h in enumerate(headers_roster, start=1):
+        h_cell = ws.cell(row=3, column=col_idx, value=h)
+        h_cell.fill = header_fill
+        h_cell.font = font_header
+        h_cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    for i in range(8):
+        r = i + 4
+        row_vals = rows[i] if i < len(rows) else [f"T{i + 1}", "", "", "", "", ""]
+        c_id = ws.cell(row=r, column=1, value=(row_vals[0] or f"T{i + 1}").strip())
+        c_id.font = font_regular
+        c_id.border = thin_border
+        c_id.alignment = Alignment(horizontal="center")
+        for c_idx in range(2, 7):
+            val = row_vals[c_idx - 1].strip() if c_idx - 1 < len(row_vals) else ""
+            cell = ws.cell(row=r, column=c_idx, value=val or None)
+            cell.font = font_regular
+            cell.border = thin_border
+
+    wb.save(excel_path)
+    wb.close()
+
+
+def _compute_leaderboard_from_wb(wb, all_teams=None):
+    """Tính bảng xếp hạng tổng từ sheet Matches trong workbook đang mở.
+    Tie-breaker: Tổng Điểm -> Tổng Kill -> Số trận Top 1 -> Hạng cao nhất (số nhỏ hơn).
+    """
+    scores = {}
+    if all_teams:
+        for t in all_teams:
+            if t and t not in scores:
+                scores[t] = {"rank_pts": 0.0, "kill_pts": 0.0, "points": 0.0, "kills": 0, "wins": 0, "best_rank": 99}
+
+    matches_seen = set()
+    if "Matches" in wb.sheetnames:
+        ws_m = wb["Matches"]
+        for r in range(4, ws_m.max_row + 1):
+            gid = ws_m.cell(row=r, column=2).value
+            if gid is not None and str(gid).strip():
+                matches_seen.add((str(ws_m.cell(row=r, column=1).value or "").strip(), str(gid).strip()))
+            tname = ws_m.cell(row=r, column=3).value
+            if not tname or not str(tname).strip():
+                continue
+            tname = str(tname).strip()
+            if tname not in scores:
+                scores[tname] = {"rank_pts": 0.0, "kill_pts": 0.0, "points": 0.0, "kills": 0, "wins": 0, "best_rank": 99}
+            try:
+                rank = int(ws_m.cell(row=r, column=4).value or 8)
+            except (TypeError, ValueError):
+                rank = 8
+            try:
+                tk = int(ws_m.cell(row=r, column=6).value or 0)
+            except (TypeError, ValueError):
+                tk = 0
+            try:
+                d1k = int(ws_m.cell(row=r, column=7).value or 0)
+            except (TypeError, ValueError):
+                d1k = 0
+            d2k = tk - d1k
+            p_pts = RANK_POINTS_TABLE.get(rank, 0)
+            k_pts = d1k * 0.5 + d2k * 1.0
+            s = scores[tname]
+            s["rank_pts"] += p_pts
+            s["kill_pts"] += k_pts
+            s["points"] += (p_pts + k_pts)
+            s["kills"] += tk
+            if rank == 1:
+                s["wins"] += 1
+            if rank < s["best_rank"]:
+                s["best_rank"] = rank
+
+    ranked = sorted(
+        scores.items(),
+        key=lambda item: (item[1]["points"], item[1]["kills"], item[1]["wins"], -item[1]["best_rank"]),
+        reverse=True,
+    )
+    return ranked, len(matches_seen)
+
+
+def compute_leaderboard(excel_path):
+    """Trả về (danh_sach_xep_hang, so_van_da_nhap) để GUI hiển thị trực tiếp."""
+    if not os.path.exists(excel_path):
+        return [], 0
+    _map, all_teams, _lookup, _blank = load_roster_mapping(excel_path)
+    wb = openpyxl.load_workbook(excel_path, data_only=True)
+    ranked, total_rounds = _compute_leaderboard_from_wb(wb, all_teams)
+    wb.close()
+    return ranked, total_rounds
 
 thin_border = Border(
     left=Side(style='thin', color='D9D9D9'),
@@ -32,9 +248,9 @@ bronze_fill = PatternFill(start_color="FCE4D6", end_color="FCE4D6", fill_type="s
 def load_config():
     if not os.path.exists(CONFIG_FILE):
         config = {
-            "api_key": "YOUR_API_KEY_HERE",
+            "api_key": "",
             "excel_path": "tournament_results.xlsx",
-            "game_csv_path": DEFAULT_GAME_CSV
+            "game_csv_path": ""
         }
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2, ensure_ascii=False)
@@ -43,7 +259,7 @@ def load_config():
     with open(CONFIG_FILE, "r", encoding="utf-8") as f:
         config = json.load(f)
         if "game_csv_path" not in config:
-            config["game_csv_path"] = DEFAULT_GAME_CSV
+            config["game_csv_path"] = ""
             save_config(config)
         return config
 
@@ -293,6 +509,8 @@ def sync_roster_to_excel(excel_path, squads):
             wb.save(excel_path)
             print("[+] Sheet Roster đang trống -> Đã tự động điền 8 đội & tuyển thủ (cột Dự bị để trống)!")
         wb.close()
+    except PermissionError:
+        raise
     except Exception as e:
         print(f"[!] Lỗi khi đồng bộ Roster: {e}")
 
@@ -425,7 +643,7 @@ def process_squad_data(user_games, roster_map):
     sorted_teams = sorted(teams.values(), key=lambda x: x["game_rank"])
     return sorted_teams
 
-def save_to_excel(excel_path, game_id, round_num, squads, all_teams, source_csv_path=None):
+def save_to_excel(excel_path, game_id, round_num, squads, all_teams, source_csv_path=None, confirm_duplicate=None):
     """
     Ghi dữ liệu trận đấu vào sheet Matches và cập nhật Leaderboard
     """
@@ -449,9 +667,12 @@ def save_to_excel(excel_path, game_id, round_num, squads, all_teams, source_csv_
             existing_games.append(r)
     
     if existing_games:
-        print(f"[!] Cảnh báo: Trận đấu {game_id} đã tồn tại trong Matches (dòng {existing_games}).")
-        confirm = input(">> Bạn có muốn tiếp tục ghi thêm kết quả này không? (y/n): ").strip().lower()
-        if confirm != 'y':
+        if confirm_duplicate is not None:
+            proceed = confirm_duplicate(game_id, existing_games)
+        else:
+            print(f"[!] Cảnh báo: Trận đấu {game_id} đã tồn tại trong Matches (dòng {existing_games}).")
+            proceed = input(">> Bạn có muốn tiếp tục ghi thêm kết quả này không? (y/n): ").strip().lower() == 'y'
+        if not proceed:
             print("[-] Đã hủy ghi dữ liệu.")
             wb.close()
             return False
@@ -483,38 +704,16 @@ def save_to_excel(excel_path, game_id, round_num, squads, all_teams, source_csv_
             if c not in (3, 10):
                 cell.font = font_regular
 
-    rank_pts_table = {1: 10, 2: 7, 3: 5, 4: 4, 5: 3, 6: 2, 7: 1, 8: 0}
-    
-    # Tính điểm tích lũy trong Python để sắp xếp thứ tự hiển thị Top 1 -> Top 8
-    team_scores = {t: {"points": 0, "kills": 0, "damage": 0} for t in all_teams}
-    
-    for r in range(4, ws_matches.max_row + 1):
-        tname = ws_matches.cell(row=r, column=3).value
-        if tname and tname in team_scores:
-            rank = ws_matches.cell(row=r, column=4).value or 8
-            tk = ws_matches.cell(row=r, column=6).value or 0
-            d1k = ws_matches.cell(row=r, column=7).value or 0
-            d2k = tk - d1k
-            dmg = ws_matches.cell(row=r, column=11).value or 0
-            
-            p_pts = rank_pts_table.get(rank, 0)
-            k_pts = d1k * 0.5 + d2k * 1.0
-            
-            team_scores[tname]["points"] += (p_pts + k_pts)
-            team_scores[tname]["kills"] += tk
-            team_scores[tname]["damage"] += dmg
+    # Tính điểm tích lũy trong Python để sắp xếp thứ tự Top 1 -> Top 8
+    # Tie-breaker: Tổng Điểm -> Tổng Kill -> Số trận Top 1 -> Hạng cao nhất
+    ranked_items, _ = _compute_leaderboard_from_wb(wb, all_teams)
+    sorted_teams = [name for name, _stats in ranked_items]
 
-    sorted_teams = sorted(
-        all_teams, 
-        key=lambda t: (team_scores[t]["points"], team_scores[t]["kills"], team_scores[t]["damage"]), 
-        reverse=True
-    )
-
-    # Đảm bảo cấu trúc 7 cột mới của Leaderboard (không còn cột Số ván)
+    # Cấu trúc 7 cột sạch (bỏ Tổng Damage vốn không có trong Custom CSV, thay bằng Số Top 1)
     headers_lb = [
         "Hạng", "Tên Đội",
         "Điểm Hạng", "Điểm Kill", "TỔNG ĐIỂM",
-        "Tổng Kill", "Tổng Damage"
+        "Tổng Kill", "Số Top 1"
     ]
     header_fill_lb = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
     font_header_lb = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
@@ -553,17 +752,19 @@ def save_to_excel(excel_path, game_id, round_num, squads, all_teams, source_csv_
         c5.font = Font(name="Segoe UI", size=12, bold=True, color="1F4E78")
 
         ws_board.cell(row=row, column=6, value=f'=SUMIF(Matches!C:C, B{row}, Matches!F:F)').alignment = Alignment(horizontal="center")
-        c7 = ws_board.cell(row=row, column=7, value=f'=SUMIF(Matches!C:C, B{row}, Matches!K:K)')
-        c7.alignment = Alignment(horizontal="right")
-        c7.number_format = '#,##0'
+        c7 = ws_board.cell(row=row, column=7, value=f'=COUNTIFS(Matches!C:C, B{row}, Matches!D:D, 1)')
+        c7.alignment = Alignment(horizontal="center")
 
         for c in range(3, 8):
             ws_board.cell(row=row, column=c).border = thin_border
             if c != 5:
                 ws_board.cell(row=row, column=c).font = font_regular
 
-    for col_letter, w in [("A", 10), ("B", 22), ("C", 15), ("D", 15), ("E", 16), ("F", 15), ("G", 18)]:
+    for col_letter, w in [("A", 10), ("B", 22), ("C", 15), ("D", 15), ("E", 16), ("F", 15), ("G", 14)]:
         ws_board.column_dimensions[col_letter].width = w
+
+    ws_board["A13"] = "Quy tắc phân định đồng điểm (Tie-breaker): Tổng Điểm → Tổng Kill → Số trận Top 1 → Hạng cao nhất từng ván."
+    ws_board["A13"].font = Font(name="Segoe UI", size=9, italic=True, color="595959")
 
     wb.save(excel_path)
     wb.close()
@@ -626,7 +827,7 @@ def main():
     config = load_config()
     raw_excel = config.get("excel_path", "tournament_results.xlsx")
     excel_path = raw_excel if os.path.isabs(raw_excel) else os.path.join(ROOT_DIR, raw_excel)
-    csv_path = config.get("game_csv_path", DEFAULT_GAME_CSV)
+    csv_path = find_game_csv(config.get("game_csv_path", ""))
 
     if not os.path.exists(excel_path):
         print(f"[i] Chưa có file {excel_path}, đang tự động khởi tạo file mới...")

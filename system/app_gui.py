@@ -1,0 +1,1338 @@
+import os
+import sys
+import csv
+import datetime
+import tkinter as tk
+from tkinter import ttk, messagebox, filedialog, simpledialog
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import er_extract as er
+import store
+from export_excel import export_store_to_excel
+
+
+ANALYTICS_COLS = [
+    # Nhóm 1: Nhận diện & kết quả chính (lọt gọn trên màn hình, không cần cuộn ngang)
+    ("round", "Ván", 62, "center"),
+    ("rank", "Hạng", 52, "center"),
+    ("teamName", "Tên đội", 125, "w"),
+    ("nickname", "Tuyển thủ", 125, "w"),
+    ("character", "Tướng", 96, "center"),
+    ("tournament total score", "Tổng Điểm", 78, "center"),
+    ("tournament rank score", "Đ.Hạng", 64, "center"),
+    ("tournament kill score", "Đ.Kill", 60, "center"),
+    ("kill", "Kill", 48, "center"),
+    ("assist", "Assist", 54, "center"),
+    ("team kill", "TK", 48, "center"),
+    # Nhóm 2: Chi tiết giao tranh & build
+    ("level", "Lv", 44, "center"),
+    ("hunting", "Hunt", 52, "center"),
+    ("elimination", "Elim", 52, "center"),
+    ("total field kill", "Field K", 62, "center"),
+    ("down can not eliminate", "Down Sớm", 78, "center"),
+    ("repeat down can not eliminate", "Gục Lặp Sớm", 86, "center"),
+    ("down can eliminate", "Down Cuối", 78, "center"),
+    ("repeat down can eliminate", "Gục Lặp Cuối", 86, "center"),
+    ("weapon", "Vũ khí", 95, "center"),
+    ("best weapon mastery", "Thông thạo", 120, "center"),
+    ("best weapon mastery level", "Lv TT", 55, "center"),
+    ("killer", "Bị hạ bởi", 115, "w"),
+    ("gameId", "Game ID", 95, "center"),
+]
+
+ANALYTICS_NUMERIC_COLS = {
+    "round", "gameId", "rank", "level", "best weapon mastery level",
+    "kill", "assist", "team kill", "total field kill", "elimination",
+    "down can not eliminate", "repeat down can not eliminate",
+    "down can eliminate", "repeat down can eliminate", "hunting",
+    "tournament rank score", "tournament kill score", "tournament total score",
+}
+ANALYTICS_ASC_DEFAULT_COLS = {"round", "rank", "gameId", "teamName", "nickname", "character", "weapon", "best weapon mastery", "killer"}
+
+
+class TournamentApp(tk.Tk):
+    def __init__(self, store_path=None, migrate_excel=True):
+        super().__init__()
+        self.title("Eternal Return - Quản lý điểm giải đấu")
+        self.geometry("1040x720")
+        self.minsize(880, 620)
+        self.configure(bg="#F5F7FA")
+
+        self.config_data = er.load_config()
+        raw_excel = self.config_data.get("excel_path", "tournament_results.xlsx")
+        self.excel_path = raw_excel if os.path.isabs(raw_excel) else os.path.join(er.ROOT_DIR, raw_excel)
+        self.store_path = store_path or store.STORE_FILE
+
+        self.data, migrated = store.load_store(
+            self.store_path,
+            migrate_excel_path=(self.excel_path if migrate_excel else None),
+        )
+        self.csv_path = er.find_game_csv(self.config_data.get("game_csv_path", ""))
+        self.custom_selected_csv = None
+        self.current_csv_gid = None
+        self.recent_matches = []
+        self.roster_entries = []
+        self.selected_match_id = None
+        self._analytics_cache = []
+        self._ana_sort_col = None
+        self._ana_sort_desc = False
+
+        self._setup_styles()
+        self._build_ui()
+        self._center_window()
+        self.refresh_all(auto_select_recent=True)
+
+        if migrated:
+            self._set_status("Đã tự động chuyển dữ liệu cũ từ tournament_results.xlsx vào app (system/tournament.json).")
+
+    def report_callback_exception(self, exc, val, tb):
+        messagebox.showerror("Đã xảy ra lỗi", f"{exc.__name__}: {val}")
+
+    def _setup_styles(self):
+        style = ttk.Style(self)
+        if "vista" in style.theme_names():
+            style.theme_use("vista")
+        elif "clam" in style.theme_names():
+            style.theme_use("clam")
+
+        style.configure("Treeview", font=("Segoe UI", 10), rowheight=26)
+        style.configure("Treeview.Heading", font=("Segoe UI", 10, "bold"))
+        style.configure("TNotebook.Tab", font=("Segoe UI", 9, "bold"), padding=(11, 7))
+
+    def _center_window(self):
+        self.update_idletasks()
+        w, h = self.winfo_width(), self.winfo_height()
+        x = (self.winfo_screenwidth() - w) // 2
+        y = (self.winfo_screenheight() - h) // 2
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _persist(self):
+        store.save_store(self.data, self.store_path)
+
+    def _set_status(self, msg):
+        self.var_status.set(msg)
+        self.update_idletasks()
+
+    def _build_ui(self):
+        # Header
+        header = tk.Frame(self, bg="#1F4E78", padx=18, pady=11)
+        header.pack(fill="x")
+        tk.Label(
+            header,
+            text="ETERNAL RETURN — QUẢN LÝ ĐIỂM GIẢI ĐẤU",
+            font=("Segoe UI", 14, "bold"),
+            fg="white",
+            bg="#1F4E78",
+        ).pack(anchor="w")
+        tk.Label(
+            header,
+            text="Lưu trữ trực tiếp trong app (system/tournament.json) — xuất Excel bất cứ lúc nào tại Tab 3.",
+            font=("Segoe UI", 9),
+            fg="#DCE6F2",
+            bg="#1F4E78",
+        ).pack(anchor="w", pady=(2, 0))
+
+        # 5 Tabs
+        self.notebook = ttk.Notebook(self)
+        self.notebook.pack(fill="both", expand=True, padx=12, pady=(8, 4))
+
+        self.tab_import = tk.Frame(self.notebook, bg="#F5F7FA", padx=10, pady=8)
+        self.tab_staging = tk.Frame(self.notebook, bg="#F5F7FA", padx=10, pady=8)
+        self.tab_summary = tk.Frame(self.notebook, bg="#F5F7FA", padx=10, pady=8)
+        self.tab_roster = tk.Frame(self.notebook, bg="#F5F7FA", padx=10, pady=8)
+        self.tab_analytics = tk.Frame(self.notebook, bg="#F5F7FA", padx=10, pady=8)
+
+        self.notebook.add(self.tab_import, text="1. Nhập trận")
+        self.notebook.add(self.tab_staging, text="2. Lịch sử & Chi tiết ván")
+        self.notebook.add(self.tab_summary, text="3. Bảng tổng kết")
+        self.notebook.add(self.tab_roster, text="4. Quản lý đội (Roster)")
+        self.notebook.add(self.tab_analytics, text="5. Phân tích (22 chỉ số)")
+
+        self._build_tab_import()
+        self._build_tab_staging()
+        self._build_tab_summary()
+        self._build_tab_roster()
+        self._build_tab_analytics()
+
+        # Footer
+        footer = tk.Frame(self, bg="#E6ECF2", padx=14, pady=6)
+        footer.pack(fill="x", side="bottom")
+        self.var_status = tk.StringVar(value="Sẵn sàng.")
+        tk.Label(
+            footer,
+            textvariable=self.var_status,
+            font=("Segoe UI", 9),
+            bg="#E6ECF2",
+            fg="#1F4E78",
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+        ttk.Button(footer, text="Reset giải đấu", command=self.reset_tournament).pack(side="right")
+
+    # =========================================================================
+    # TAB 1: NHẬP TRẬN
+    # =========================================================================
+    def _build_tab_import(self):
+        list_frame = tk.LabelFrame(
+            self.tab_import,
+            text="  10 trận Custom gần nhất (bấm vào một dòng để xem trước)  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#F5F7FA",
+            fg="#1F4E78",
+            padx=10,
+            pady=6,
+        )
+        list_frame.pack(fill="x")
+
+        self.tree_recent = ttk.Treeview(list_frame, columns=("stt", "game_id", "time", "note"), show="headings", height=6)
+        self.tree_recent.heading("stt", text="#")
+        self.tree_recent.heading("game_id", text="Game ID")
+        self.tree_recent.heading("time", text="Thời gian xuất")
+        self.tree_recent.heading("note", text="Ghi chú")
+        self.tree_recent.column("stt", width=45, anchor="center", stretch=False)
+        self.tree_recent.column("game_id", width=155, anchor="center", stretch=False)
+        self.tree_recent.column("time", width=180, anchor="center", stretch=False)
+        self.tree_recent.column("note", width=260, anchor="w")
+
+        sb = ttk.Scrollbar(list_frame, orient="vertical", command=self.tree_recent.yview)
+        self.tree_recent.configure(yscrollcommand=sb.set)
+        self.tree_recent.pack(side="left", fill="x", expand=True)
+        sb.pack(side="right", fill="y")
+        self.tree_recent.bind("<<TreeviewSelect>>", self._on_select_recent)
+
+        tool_row = tk.Frame(self.tab_import, bg="#F5F7FA")
+        tool_row.pack(fill="x", pady=7)
+        ttk.Button(tool_row, text="Làm mới danh sách", command=lambda: self.refresh_recent(False)).pack(side="left")
+        ttk.Button(tool_row, text="Chọn file CSV khác...", command=self.pick_csv_file).pack(side="left", padx=(8, 0))
+        self.lbl_csv_status = tk.Label(tool_row, text="", font=("Segoe UI", 9), fg="#555", bg="#F5F7FA")
+        self.lbl_csv_status.pack(side="left", padx=(12, 0))
+
+        action_frame = tk.Frame(self.tab_import, bg="#FFFFFF", bd=1, relief="solid", padx=12, pady=10)
+        action_frame.pack(fill="x", pady=(0, 8))
+
+        tk.Label(action_frame, text="Game ID:", font=("Segoe UI", 10, "bold"), bg="#FFFFFF").pack(side="left")
+        self.var_game_id = tk.StringVar()
+        ent_gid = ttk.Entry(action_frame, textvariable=self.var_game_id, width=18, font=("Segoe UI", 11))
+        ent_gid.pack(side="left", padx=(6, 16))
+        ent_gid.bind("<Return>", lambda _e: self.save_match_to_staging())
+
+        tk.Label(action_frame, text="Ván số:", font=("Segoe UI", 10, "bold"), bg="#FFFFFF").pack(side="left")
+        self.var_round = tk.IntVar(value=1)
+        ttk.Spinbox(action_frame, from_=1, to=99, textvariable=self.var_round, width=5, font=("Segoe UI", 11)).pack(side="left", padx=(6, 18))
+
+        tk.Button(
+            action_frame,
+            text="  Chọn / Lưu trận đấu  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#1F4E78",
+            fg="white",
+            activebackground="#163A5A",
+            activeforeground="white",
+            relief="flat",
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            command=self.save_match_to_staging,
+        ).pack(side="left")
+
+        self.lbl_tab1_summary = tk.Label(action_frame, text="", font=("Segoe UI", 9), fg="#555", bg="#FFFFFF")
+        self.lbl_tab1_summary.pack(side="right")
+
+        preview_frame = tk.LabelFrame(
+            self.tab_import,
+            text="  Xem trước kết quả 8 đội  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#F5F7FA",
+            fg="#1F4E78",
+            padx=10,
+            pady=6,
+        )
+        preview_frame.pack(fill="both", expand=True)
+
+        cols_prev = ("rank", "team", "kills", "day1", "rank_pts", "kill_pts", "total_pts", "members")
+        self.tree_prev = ttk.Treeview(preview_frame, columns=cols_prev, show="headings", height=8)
+        for key, title, width, anchor in [
+            ("rank", "Hạng", 65, "center"),
+            ("team", "Tên đội", 150, "w"),
+            ("kills", "Kill", 55, "center"),
+            ("day1", "Day 1", 60, "center"),
+            ("rank_pts", "Đ.Hạng", 68, "center"),
+            ("kill_pts", "Đ.Kill", 68, "center"),
+            ("total_pts", "Tổng", 68, "center"),
+            ("members", "Thành viên", 300, "w"),
+        ]:
+            self.tree_prev.heading(key, text=title)
+            self.tree_prev.column(key, width=width, anchor=anchor, stretch=(key == "members"))
+
+        sb_p = ttk.Scrollbar(preview_frame, orient="vertical", command=self.tree_prev.yview)
+        self.tree_prev.configure(yscrollcommand=sb_p.set)
+        self.tree_prev.pack(side="left", fill="both", expand=True)
+        sb_p.pack(side="right", fill="y")
+
+    # =========================================================================
+    # TAB 2: LỊCH SỬ & CHI TIẾT VÁN
+    # =========================================================================
+    def _build_tab_staging(self):
+        top_frame = tk.LabelFrame(
+            self.tab_staging,
+            text="  Lịch sử các ván đã lưu (Đã cộng / Tạm bỏ khỏi Tab 3)  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#F5F7FA",
+            fg="#1F4E78",
+            padx=8,
+            pady=6,
+        )
+        top_frame.pack(fill="x")
+
+        cols_m = ("round", "game_id", "status", "saved_at", "top1", "teams")
+        self.tree_matches = ttk.Treeview(top_frame, columns=cols_m, show="headings", height=7)
+        for key, title, width, anchor in [
+            ("round", "Ván", 78, "center"),
+            ("game_id", "Game ID", 125, "center"),
+            ("status", "Trạng thái", 115, "center"),
+            ("saved_at", "Thời gian lưu", 155, "center"),
+            ("top1", "Top 1", 180, "w"),
+            ("teams", "Số đội", 75, "center"),
+        ]:
+            self.tree_matches.heading(key, text=title)
+            self.tree_matches.column(key, width=width, anchor=anchor, stretch=(key == "top1"))
+
+        self.tree_matches.tag_configure("pending", background="#FFF8DC")
+        self.tree_matches.tag_configure("committed", background="#EAF4EC")
+
+        sb_m = ttk.Scrollbar(top_frame, orient="vertical", command=self.tree_matches.yview)
+        self.tree_matches.configure(yscrollcommand=sb_m.set)
+        self.tree_matches.pack(side="left", fill="x", expand=True)
+        sb_m.pack(side="right", fill="y")
+        self.tree_matches.bind("<<TreeviewSelect>>", self._on_select_saved_match)
+
+        btn_row = tk.Frame(self.tab_staging, bg="#F5F7FA")
+        btn_row.pack(fill="x", pady=8)
+
+        tk.Button(
+            btn_row,
+            text="  Chốt cộng vào Tab 3  ",
+            font=("Segoe UI", 9, "bold"),
+            bg="#1B6B3A",
+            fg="white",
+            activebackground="#14522C",
+            activeforeground="white",
+            relief="flat",
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            command=self.commit_selected_match,
+        ).pack(side="left")
+
+        ttk.Button(btn_row, text="Chốt tất cả", command=self.commit_all_pending).pack(side="left", padx=(8, 0))
+        ttk.Button(btn_row, text="Bỏ chốt", command=self.uncommit_selected_match).pack(side="left", padx=(8, 0))
+        ttk.Button(btn_row, text="Bỏ tất cả", command=self.uncommit_all_matches).pack(side="left", padx=(8, 0))
+        ttk.Button(btn_row, text="Sửa số ván", command=self.edit_match_round).pack(side="left", padx=(14, 0))
+        ttk.Button(btn_row, text="Xóa ván", command=self.delete_selected_match).pack(side="right")
+
+        detail_frame = tk.LabelFrame(
+            self.tab_staging,
+            text="  Chi tiết 8 đội của ván đang chọn (bấm đúp hoặc chọn dòng để sửa Kill Day 1)  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#F5F7FA",
+            fg="#1F4E78",
+            padx=8,
+            pady=6,
+        )
+        detail_frame.pack(fill="both", expand=True)
+
+        cols_d = ("rank", "team", "kills", "day1", "rank_pts", "kill_pts", "total_pts", "members")
+        self.tree_detail = ttk.Treeview(detail_frame, columns=cols_d, show="headings", height=8)
+        for key, title, width, anchor in [
+            ("rank", "Hạng", 65, "center"),
+            ("team", "Tên đội", 150, "w"),
+            ("kills", "Kill", 55, "center"),
+            ("day1", "Day 1", 60, "center"),
+            ("rank_pts", "Đ.Hạng", 68, "center"),
+            ("kill_pts", "Đ.Kill", 68, "center"),
+            ("total_pts", "Tổng", 68, "center"),
+            ("members", "Thành viên", 300, "w"),
+        ]:
+            self.tree_detail.heading(key, text=title)
+            self.tree_detail.column(key, width=width, anchor=anchor, stretch=(key == "members"))
+
+        sb_d = ttk.Scrollbar(detail_frame, orient="vertical", command=self.tree_detail.yview)
+        self.tree_detail.configure(yscrollcommand=sb_d.set)
+        self.tree_detail.pack(side="left", fill="both", expand=True)
+        sb_d.pack(side="right", fill="y")
+        self.tree_detail.bind("<Double-1>", lambda _e: self.edit_day1_kills())
+
+        ttk.Button(self.tab_staging, text="Sửa Kill Day 1 của đội đang chọn", command=self.edit_day1_kills).pack(anchor="w", pady=(6, 0))
+
+    # =========================================================================
+    # TAB 3: BẢNG TỔNG KẾT + PENALTY + XUẤT EXCEL
+    # =========================================================================
+    def _build_tab_summary(self):
+        top_bar = tk.Frame(self.tab_summary, bg="#F5F7FA")
+        top_bar.pack(fill="x", pady=(0, 8))
+
+        tk.Label(
+            top_bar,
+            text="BẢNG TỔNG KẾT GIẢI ĐẤU",
+            font=("Segoe UI", 13, "bold"),
+            fg="#1F4E78",
+            bg="#F5F7FA",
+        ).pack(side="left")
+
+        self.lbl_sum_rounds = tk.Label(top_bar, text="", font=("Segoe UI", 10), fg="#555", bg="#F5F7FA")
+        self.lbl_sum_rounds.pack(side="left", padx=(12, 0))
+
+        tk.Button(
+            top_bar,
+            text="  Xuất ra Excel (.xlsx)  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#1F4E78",
+            fg="white",
+            activebackground="#163A5A",
+            activeforeground="white",
+            relief="flat",
+            padx=12,
+            pady=5,
+            cursor="hand2",
+            command=self.export_excel_dialog,
+        ).pack(side="right")
+
+        board_frame = tk.Frame(self.tab_summary, bg="#F5F7FA")
+        board_frame.pack(fill="x")
+
+        # Đúng 5 cột gọn theo yêu cầu: Hạng | Tên đội | Kill Score | Penalty | Total Score
+        cols_b = ("rank", "team", "kill_score", "penalty", "total_score")
+        self.tree_board = ttk.Treeview(board_frame, columns=cols_b, show="headings", height=9)
+        for key, title, width, anchor in [
+            ("rank", "Hạng", 80, "center"),
+            ("team", "Tên đội", 280, "w"),
+            ("kill_score", "Kill Score", 150, "center"),
+            ("penalty", "Penalty", 130, "center"),
+            ("total_score", "Total Score", 160, "center"),
+        ]:
+            self.tree_board.heading(key, text=title)
+            self.tree_board.column(key, width=width, anchor=anchor, stretch=(key == "team"))
+
+        self.tree_board.tag_configure("top1", background="#FFF2CC", font=("Segoe UI", 10, "bold"))
+        self.tree_board.tag_configure("top2", background="#F2F2F2")
+        self.tree_board.tag_configure("top3", background="#FCE4D6")
+        self.tree_board.bind("<<TreeviewSelect>>", self._on_select_board_team)
+
+        self.tree_board.pack(fill="x", expand=False, pady=(0, 8))
+
+        # Khu vực Penalty
+        pen_frame = tk.LabelFrame(
+            self.tab_summary,
+            text="  Điểm phạt (Penalty)  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#F5F7FA",
+            fg="#B00020",
+            padx=10,
+            pady=8,
+        )
+        pen_frame.pack(fill="both", expand=True)
+
+        row_ctrl = tk.Frame(pen_frame, bg="#F5F7FA")
+        row_ctrl.pack(fill="x", pady=(0, 8))
+
+        tk.Label(row_ctrl, text="Đội:", font=("Segoe UI", 9, "bold"), bg="#F5F7FA").pack(side="left")
+        self.var_pen_team = tk.StringVar()
+        self.cmb_pen_team = ttk.Combobox(row_ctrl, textvariable=self.var_pen_team, state="readonly", width=18, font=("Segoe UI", 9))
+        self.cmb_pen_team.pack(side="left", padx=(4, 10))
+
+        tk.Button(
+            row_ctrl,
+            text="-1 Ngoài zone",
+            font=("Segoe UI", 9, "bold"),
+            bg="#FCE4D6",
+            fg="#8C2D19",
+            relief="groove",
+            padx=8,
+            command=lambda: self.apply_penalty(-1, "Chết ngoài zone"),
+        ).pack(side="left", padx=(0, 6))
+
+        tk.Button(
+            row_ctrl,
+            text="-3 Không pick tướng",
+            font=("Segoe UI", 9, "bold"),
+            bg="#FDECEA",
+            fg="#B00020",
+            relief="groove",
+            padx=8,
+            command=lambda: self.apply_penalty(-3, "Không pick nhân vật trước khi bắt đầu"),
+        ).pack(side="left", padx=(0, 12))
+
+        tk.Label(row_ctrl, text="Điểm khác:", font=("Segoe UI", 9), bg="#F5F7FA").pack(side="left")
+        self.var_pen_pts = tk.StringVar(value="-1")
+        ttk.Entry(row_ctrl, textvariable=self.var_pen_pts, width=6, font=("Segoe UI", 9)).pack(side="left", padx=(4, 8))
+
+        tk.Label(row_ctrl, text="Lý do:", font=("Segoe UI", 9), bg="#F5F7FA").pack(side="left")
+        self.var_pen_reason = tk.StringVar()
+        ttk.Entry(row_ctrl, textvariable=self.var_pen_reason, width=22, font=("Segoe UI", 9)).pack(side="left", padx=(4, 8))
+
+        ttk.Button(row_ctrl, text="Thêm phạt", command=self.apply_custom_penalty).pack(side="left")
+
+        list_row = tk.Frame(pen_frame, bg="#F5F7FA")
+        list_row.pack(fill="both", expand=True)
+
+        self.tree_pen = ttk.Treeview(list_row, columns=("team", "points", "reason", "time"), show="headings", height=4)
+        for key, title, width, anchor in [
+            ("team", "Tên đội", 160, "w"),
+            ("points", "Điểm phạt", 90, "center"),
+            ("reason", "Lý do phạt", 340, "w"),
+            ("time", "Thời gian", 150, "center"),
+        ]:
+            self.tree_pen.heading(key, text=title)
+            self.tree_pen.column(key, width=width, anchor=anchor, stretch=(key == "reason"))
+
+        sb_pen = ttk.Scrollbar(list_row, orient="vertical", command=self.tree_pen.yview)
+        self.tree_pen.configure(yscrollcommand=sb_pen.set)
+        self.tree_pen.pack(side="left", fill="both", expand=True)
+        sb_pen.pack(side="right", fill="y")
+
+        ttk.Button(pen_frame, text="Xóa dòng phạt đang chọn", command=self.delete_selected_penalty).pack(anchor="e", pady=(6, 0))
+
+    # =========================================================================
+    # TAB 4: QUẢN LÝ ĐỘI (ROSTER) + DỰ BỊ TỰ ĐỘNG
+    # =========================================================================
+    def _build_tab_roster(self):
+        tk.Label(
+            self.tab_roster,
+            text="DANH SÁCH 8 ĐỘI & TUYỂN THỦ (ROSTER)",
+            font=("Segoe UI", 13, "bold"),
+            fg="#1F4E78",
+            bg="#F5F7FA",
+        ).pack(anchor="w", pady=(0, 8))
+
+        grid_frame = tk.Frame(self.tab_roster, bg="#FFFFFF", bd=1, relief="solid", padx=12, pady=12)
+        grid_frame.pack(fill="x")
+
+        col_headers = [
+            ("ID", 5),
+            ("Tên Đội", 20),
+            ("Tuyển thủ 1 (IGN)", 18),
+            ("Tuyển thủ 2 (IGN)", 18),
+            ("Tuyển thủ 3 (IGN)", 18),
+            ("Dự bị (IGN) — cách nhau dấu phẩy", 24),
+        ]
+        for c_idx, (label, _w) in enumerate(col_headers):
+            tk.Label(
+                grid_frame,
+                text=label,
+                font=("Segoe UI", 9, "bold"),
+                bg="#1F4E78",
+                fg="white",
+                padx=6,
+                pady=6,
+            ).grid(row=0, column=c_idx, sticky="ew", padx=1, pady=(0, 4))
+
+        self.roster_entries = []
+        for i in range(8):
+            tk.Label(
+                grid_frame,
+                text=f"T{i + 1}",
+                font=("Segoe UI", 10, "bold"),
+                bg="#F0F4F8",
+                fg="#1F4E78",
+                width=5,
+                pady=4,
+            ).grid(row=i + 1, column=0, sticky="ew", padx=1, pady=2)
+
+            row_vars = []
+            for c_idx in range(1, 6):
+                var = tk.StringVar()
+                ent = ttk.Entry(grid_frame, textvariable=var, font=("Segoe UI", 10), width=col_headers[c_idx][1])
+                ent.grid(row=i + 1, column=c_idx, sticky="ew", padx=2, pady=2)
+                row_vars.append(var)
+            self.roster_entries.append(row_vars)
+
+        for c_idx in range(1, 6):
+            grid_frame.columnconfigure(c_idx, weight=1)
+
+        btn_row = tk.Frame(self.tab_roster, bg="#F5F7FA")
+        btn_row.pack(fill="x", pady=12)
+
+        tk.Button(
+            btn_row,
+            text="  Lưu Roster  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#1F4E78",
+            fg="white",
+            activebackground="#163A5A",
+            activeforeground="white",
+            relief="flat",
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            command=self.save_roster_from_form,
+        ).pack(side="left")
+
+        ttk.Button(btn_row, text="Quét tên lạ từ lịch sử ván", command=self.scan_subs_from_history).pack(side="left", padx=(10, 0))
+        ttk.Button(btn_row, text="Tải lại", command=self.load_roster_into_form).pack(side="left", padx=(8, 0))
+        ttk.Button(btn_row, text="Xóa trắng ô", command=self.clear_roster_form).pack(side="left", padx=(8, 0))
+
+        tk.Label(
+            self.tab_roster,
+            text="Tự động: ở trận đầu tiên sẽ lấy tên 8 đội & 3 tuyển thủ chính (chừa ô Dự bị). Các trận sau nếu thấy tên lạ cùng đội sẽ tự thêm vào ô Dự bị.",
+            font=("Segoe UI", 9, "italic"),
+            fg="#595959",
+            bg="#F5F7FA",
+        ).pack(anchor="w")
+
+    # =========================================================================
+    # TAB 5: PHÂN TÍCH 22 CHỈ SỐ GỐC CSV
+    # =========================================================================
+    def _build_tab_analytics(self):
+        filter_row = tk.Frame(self.tab_analytics, bg="#F5F7FA")
+        filter_row.pack(fill="x", pady=(0, 8))
+
+        tk.Label(filter_row, text="Lọc ván:", font=("Segoe UI", 9, "bold"), bg="#F5F7FA").pack(side="left")
+        self.var_ana_round = tk.StringVar(value="Tất cả")
+        self.cmb_ana_round = ttk.Combobox(filter_row, textvariable=self.var_ana_round, state="readonly", width=22, font=("Segoe UI", 9))
+        self.cmb_ana_round.pack(side="left", padx=(5, 14))
+        self.cmb_ana_round.bind("<<ComboboxSelected>>", lambda _e: self._apply_analytics_filter())
+
+        tk.Label(filter_row, text="Tìm đội / tuyển thủ / tướng:", font=("Segoe UI", 9, "bold"), bg="#F5F7FA").pack(side="left")
+        self.var_ana_search = tk.StringVar()
+        ent_s = ttk.Entry(filter_row, textvariable=self.var_ana_search, width=22, font=("Segoe UI", 9))
+        ent_s.pack(side="left", padx=(5, 8))
+        ent_s.bind("<KeyRelease>", lambda _e: self._apply_analytics_filter())
+
+        ttk.Button(filter_row, text="Làm mới", command=self.refresh_analytics).pack(side="right")
+
+        table_frame = tk.Frame(self.tab_analytics, bg="#F5F7FA")
+        table_frame.pack(fill="both", expand=True)
+
+        col_ids = [c[0] for c in ANALYTICS_COLS]
+        self.tree_ana = ttk.Treeview(table_frame, columns=col_ids, show="headings")
+        for key, title, width, anchor in ANALYTICS_COLS:
+            self.tree_ana.heading(key, text=title, command=lambda c=key: self._sort_analytics_by(c))
+            self.tree_ana.column(key, width=width, anchor=anchor, stretch=False)
+
+        sb_y = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree_ana.yview)
+        sb_x = ttk.Scrollbar(table_frame, orient="horizontal", command=self.tree_ana.xview)
+        self.tree_ana.configure(yscrollcommand=sb_y.set, xscrollcommand=sb_x.set)
+
+        self.tree_ana.grid(row=0, column=0, sticky="nsew")
+        sb_y.grid(row=0, column=1, sticky="ns")
+        sb_x.grid(row=1, column=0, sticky="ew")
+        table_frame.rowconfigure(0, weight=1)
+        table_frame.columnconfigure(0, weight=1)
+
+        self.lbl_ana_count = tk.Label(self.tab_analytics, text="", font=("Segoe UI", 9), fg="#595959", bg="#F5F7FA")
+        self.lbl_ana_count.pack(anchor="w", pady=(5, 0))
+
+    # =========================================================================
+    # REFRESH HELPERS
+    # =========================================================================
+    def refresh_all(self, auto_select_recent=False):
+        self.refresh_recent(auto_select=auto_select_recent)
+        self.refresh_staging()
+        self.refresh_summary()
+        self.load_roster_into_form()
+        self.refresh_analytics()
+
+    def _resolve_csv_for_game(self, game_id):
+        if self.custom_selected_csv and os.path.exists(self.custom_selected_csv):
+            if er.get_csv_game_id(self.custom_selected_csv) == game_id:
+                return self.custom_selected_csv
+        if self.csv_path and os.path.exists(self.csv_path) and self.current_csv_gid == game_id:
+            return self.csv_path
+        archived = os.path.join(er.MATCHES_ARCHIVE_DIR, f"Game_{game_id}.csv")
+        if os.path.exists(archived):
+            return archived
+        return None
+
+    def _fill_squad_tree(self, tree, squads):
+        for item in tree.get_children():
+            tree.delete(item)
+        rules = self.data.get("rules", store.DEFAULT_RULES)
+        for idx, sq in enumerate(squads):
+            r_pts, k_pts, t_pts = store.compute_squad_score(sq, rules)
+            tree.insert(
+                "",
+                "end",
+                iid=str(idx),
+                values=(
+                    f"Top {sq.get('game_rank', 8)}",
+                    sq.get("team_name", ""),
+                    sq.get("team_kills", 0),
+                    sq.get("day1_kills", 0),
+                    f"{r_pts:g}",
+                    f"{k_pts:g}",
+                    f"{t_pts:g}",
+                    ", ".join(sq.get("players", [])),
+                ),
+            )
+
+    def _preview_game(self, game_id):
+        csv_file = self._resolve_csv_for_game(game_id)
+        if not csv_file:
+            for item in self.tree_prev.get_children():
+                self.tree_prev.delete(item)
+            return
+        ign_map, team_lookup, _teams, _blank = store.get_roster_maps(self.data)
+        squads, parsed_gid = er.parse_custom_game_csv(csv_file, ign_map, team_lookup)
+        if squads:
+            self._fill_squad_tree(self.tree_prev, squads)
+            self._set_status(f"Đang xem trước trận {parsed_gid or game_id} ({os.path.basename(csv_file)})")
+
+    def refresh_recent(self, auto_select=False):
+        self.csv_path = er.find_game_csv(self.config_data.get("game_csv_path", ""))
+        self.current_csv_gid = er.archive_custom_csv(self.csv_path) if self.csv_path and os.path.exists(self.csv_path) else None
+
+        if self.csv_path and os.path.exists(self.csv_path):
+            self.lbl_csv_status.config(
+                text=f"Tự tìm thấy GameResult_.csv (ID: {self.current_csv_gid or 'N/A'})",
+                fg="#1B6B3A",
+            )
+        else:
+            self.lbl_csv_status.config(
+                text="Chưa thấy GameResult_.csv — bấm 'Chọn file CSV khác...'",
+                fg="#B25E00",
+            )
+
+        self.recent_matches = er.list_recent_custom_matches(10)
+        for item in self.tree_recent.get_children():
+            self.tree_recent.delete(item)
+        for idx, (gid, mtime) in enumerate(self.recent_matches, start=1):
+            dt_str = datetime.datetime.fromtimestamp(mtime).strftime("%H:%M - %d/%m/%Y")
+            note = "Mới xuất từ game" if gid == self.current_csv_gid else ""
+            self.tree_recent.insert("", "end", iid=gid, values=(idx, gid, dt_str, note))
+
+        self.var_round.set(store.next_round_number(self.data))
+        total_n = len(self.data["matches"])
+        committed_n = sum(1 for m in self.data["matches"] if m.get("status") == "committed")
+        self.lbl_tab1_summary.config(text=f"Đã lưu: {total_n} ván  |  Đang tính: {committed_n}")
+
+        if auto_select:
+            default_gid = self.current_csv_gid or (self.recent_matches[0][0] if self.recent_matches else "")
+            if default_gid:
+                if self.tree_recent.exists(default_gid):
+                    self.tree_recent.selection_set(default_gid)
+                    self.tree_recent.focus(default_gid)
+                else:
+                    self.var_game_id.set(default_gid)
+                    self._preview_game(default_gid)
+
+    def refresh_staging(self, keep_selected_id=None):
+        target_id = keep_selected_id or self.selected_match_id
+        for item in self.tree_matches.get_children():
+            self.tree_matches.delete(item)
+
+        for m in self.data["matches"]:
+            mid = m["id"]
+            st = m.get("status", "pending")
+            st_label = "Đã cộng" if st == "committed" else "Tạm bỏ"
+            top1_name = ""
+            for sq in m.get("squads", []):
+                if sq.get("game_rank") == 1:
+                    top1_name = sq.get("team_name", "")
+                    break
+            self.tree_matches.insert(
+                "",
+                "end",
+                iid=mid,
+                values=(
+                    f"Ván {m.get('round_num', '')}",
+                    m.get("game_id", ""),
+                    st_label,
+                    m.get("saved_at", ""),
+                    top1_name,
+                    len(m.get("squads", [])),
+                ),
+                tags=(st,),
+            )
+
+        children = self.tree_matches.get_children()
+        if target_id and self.tree_matches.exists(target_id):
+            self.tree_matches.selection_set(target_id)
+            self.tree_matches.focus(target_id)
+            self._show_match_detail(target_id)
+        elif children:
+            last_id = children[-1]
+            self.tree_matches.selection_set(last_id)
+            self.tree_matches.focus(last_id)
+            self._show_match_detail(last_id)
+        else:
+            self.selected_match_id = None
+            for item in self.tree_detail.get_children():
+                self.tree_detail.delete(item)
+
+        total_n = len(self.data["matches"])
+        committed_n = sum(1 for m in self.data["matches"] if m.get("status") == "committed")
+        self.lbl_tab1_summary.config(text=f"Đã lưu: {total_n} ván  |  Đang tính: {committed_n}")
+
+    def _find_match(self, mid):
+        for m in self.data["matches"]:
+            if m.get("id") == mid:
+                return m
+        return None
+
+    def _show_match_detail(self, mid):
+        self.selected_match_id = mid
+        m = self._find_match(mid)
+        if not m:
+            return
+        self._fill_squad_tree(self.tree_detail, m.get("squads", []))
+
+    def refresh_summary(self):
+        ranked, committed_n = store.compute_standings(self.data, only_committed=True)
+        self.lbl_sum_rounds.config(text=f"({committed_n} ván đang tính)")
+
+        for item in self.tree_board.get_children():
+            self.tree_board.delete(item)
+
+        team_names = []
+        for idx, (tname, s) in enumerate(ranked, start=1):
+            team_names.append(tname)
+            tag = "top1" if idx == 1 else ("top2" if idx == 2 else ("top3" if idx == 3 else ""))
+            pen_val = s["penalty"]
+            pen_str = f"{pen_val:g}" if pen_val != 0 else "0"
+            self.tree_board.insert(
+                "",
+                "end",
+                iid=tname,
+                values=(idx, tname, f"{s['kill_pts']:g}", pen_str, f"{s['total_score']:g}"),
+                tags=(tag,) if tag else (),
+            )
+
+        self.cmb_pen_team["values"] = team_names
+        if team_names and self.var_pen_team.get() not in team_names:
+            self.var_pen_team.set(team_names[0])
+
+        for item in self.tree_pen.get_children():
+            self.tree_pen.delete(item)
+        for p in self.data.get("penalties", []):
+            self.tree_pen.insert(
+                "",
+                "end",
+                iid=p["id"],
+                values=(p.get("team", ""), f"{float(p.get('points') or 0):g}", p.get("reason", ""), p.get("created_at", "")),
+            )
+
+    def load_roster_into_form(self):
+        roster = self.data.get("roster", store.empty_roster())
+        for i in range(8):
+            entry = roster[i]
+            self.roster_entries[i][0].set(entry.get("team_name", ""))
+            players = entry.get("players", ["", "", ""])
+            for j in range(3):
+                self.roster_entries[i][j + 1].set(players[j] if j < len(players) else "")
+            self.roster_entries[i][4].set(entry.get("sub", ""))
+
+    def refresh_analytics(self):
+        self._analytics_cache = []
+        round_options = ["Tất cả"]
+        for m in self.data.get("matches", []):
+            rlabel = f"Ván {m.get('round_num', '')} ({m.get('game_id', '')})"
+            if rlabel not in round_options:
+                round_options.append(rlabel)
+            csv_file = os.path.join(er.MATCHES_ARCHIVE_DIR, f"Game_{m.get('game_id', '')}.csv")
+            if not os.path.isfile(csv_file):
+                continue
+            with open(csv_file, mode="r", encoding="utf-8-sig", errors="replace") as f:
+                reader = csv.DictReader(f)
+                rows = [{k.strip(): (v.strip() if v else "") for k, v in raw.items() if k} for raw in reader]
+            rows.sort(key=lambda r: (int(r.get("rank") or 99), r.get("teamName", "")))
+            for r in rows:
+                r["_round_label"] = rlabel
+                r["_round_num"] = int(m.get("round_num") or 0)
+                r["round"] = f"Ván {m.get('round_num', '')}"
+                self._analytics_cache.append(r)
+
+        self.cmb_ana_round["values"] = round_options
+        if self.var_ana_round.get() not in round_options:
+            self.var_ana_round.set("Tất cả")
+        self._apply_analytics_filter()
+
+    def _sort_analytics_by(self, col_key):
+        if self._ana_sort_col == col_key:
+            self._ana_sort_desc = not self._ana_sort_desc
+        else:
+            self._ana_sort_col = col_key
+            self._ana_sort_desc = col_key not in ANALYTICS_ASC_DEFAULT_COLS
+        self._update_analytics_headings()
+        self._apply_analytics_filter()
+
+    def _update_analytics_headings(self):
+        for key, title, _w, _a in ANALYTICS_COLS:
+            if key == self._ana_sort_col:
+                arrow = " ▼" if self._ana_sort_desc else " ▲"
+                self.tree_ana.heading(key, text=f"{title}{arrow}")
+            else:
+                self.tree_ana.heading(key, text=title)
+
+    def _analytics_sort_key(self, row, col_key):
+        if col_key == "round":
+            return row.get("_round_num", 0)
+        raw = row.get(col_key, "")
+        if col_key in ANALYTICS_NUMERIC_COLS:
+            try:
+                return float(raw)
+            except (TypeError, ValueError):
+                return float("-inf") if self._ana_sort_desc else float("inf")
+        return str(raw).lower()
+
+    def _aggregate_analytics_rows(self, rows):
+        """Gộp tất cả các dòng cùng nickname (không phân biệt hoa/thường) thành 1 dòng số liệu tổng."""
+        sum_cols = (
+            "kill", "assist", "team kill", "total field kill", "elimination",
+            "down can not eliminate", "repeat down can not eliminate",
+            "down can eliminate", "repeat down can eliminate", "hunting",
+            "tournament rank score", "tournament kill score", "tournament total score",
+        )
+        avg_cols = ("rank", "level", "best weapon mastery level")
+        grouped = {}
+
+        def to_num(val):
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                return 0.0
+
+        for r in rows:
+            nick = (r.get("nickname") or "").strip()
+            if not nick:
+                continue
+            key = nick.lower()
+            if key not in grouped:
+                grouped[key] = {
+                    "nickname": nick,
+                    "teamName": (r.get("teamName") or "").strip(),
+                    "count": 0,
+                    "sums": {c: 0.0 for c in sum_cols},
+                    "avgs": {c: 0.0 for c in avg_cols},
+                    "chars": [],
+                    "weapons": [],
+                    "masteries": [],
+                    "rounds": set(),
+                }
+            g = grouped[key]
+            g["count"] += 1
+            if r.get("teamName"):
+                g["teamName"] = r["teamName"].strip()
+            if r.get("_round_label"):
+                g["rounds"].add(r["_round_label"])
+            for c in sum_cols:
+                g["sums"][c] += to_num(r.get(c))
+            for c in avg_cols:
+                g["avgs"][c] += to_num(r.get(c))
+            for field, bucket in (("character", "chars"), ("weapon", "weapons"), ("best weapon mastery", "masteries")):
+                val = (r.get(field) or "").strip()
+                if val and val not in g[bucket]:
+                    g[bucket].append(val)
+
+        merged = []
+        for g in grouped.values():
+            cnt = g["count"]
+            out = {
+                "round": f"{cnt} ván",
+                "_round_num": cnt,
+                "gameId": f"{cnt} trận",
+                "teamName": g["teamName"],
+                "nickname": g["nickname"],
+                "character": ", ".join(g["chars"]) or "-",
+                "weapon": ", ".join(g["weapons"]) or "-",
+                "best weapon mastery": ", ".join(g["masteries"]) or "-",
+                "killer": "-",
+            }
+            for c in sum_cols:
+                out[c] = f"{g['sums'][c]:g}"
+            for c in avg_cols:
+                avg_val = round(g["avgs"][c] / cnt, 1) if cnt else 0
+                out[c] = f"{avg_val:g}"
+            merged.append(out)
+        return merged
+
+    def _apply_analytics_filter(self):
+        selected_round = self.var_ana_round.get()
+        keyword = self.var_ana_search.get().strip().lower()
+        for item in self.tree_ana.get_children():
+            self.tree_ana.delete(item)
+
+        if selected_round == "Tất cả":
+            source_rows = self._aggregate_analytics_rows(self._analytics_cache)
+        else:
+            source_rows = [r for r in self._analytics_cache if r.get("_round_label") == selected_round]
+
+        filtered = []
+        for r in source_rows:
+            if keyword:
+                hay = f"{r.get('teamName', '')} {r.get('nickname', '')} {r.get('character', '')} {r.get('gameId', '')}".lower()
+                if keyword not in hay:
+                    continue
+            filtered.append(r)
+
+        if self._ana_sort_col:
+            filtered.sort(
+                key=lambda r: self._analytics_sort_key(r, self._ana_sort_col),
+                reverse=self._ana_sort_desc,
+            )
+        elif selected_round == "Tất cả":
+            filtered.sort(
+                key=lambda r: (float(r.get("tournament total score") or 0), float(r.get("kill") or 0)),
+                reverse=True,
+            )
+
+        for r in filtered:
+            self.tree_ana.insert("", "end", values=[r.get(col[0], "") for col in ANALYTICS_COLS])
+
+        sort_note = ""
+        if self._ana_sort_col:
+            col_title = next((t for k, t, _w, _a in ANALYTICS_COLS if k == self._ana_sort_col), self._ana_sort_col)
+            sort_note = f"  |  Sắp xếp: {col_title} ({'giảm dần' if self._ana_sort_desc else 'tăng dần'})"
+
+        if selected_round == "Tất cả":
+            n_rounds = len({r.get("_round_label") for r in self._analytics_cache if r.get("_round_label")})
+            self.lbl_ana_count.config(
+                text=f"Đang hiển thị {len(filtered)} tuyển thủ (gộp từ {len(self._analytics_cache)} dòng qua {n_rounds} ván — Hạng/Lv/Lv TT là TB).{sort_note}"
+            )
+        else:
+            self.lbl_ana_count.config(
+                text=f"Đang hiển thị {len(filtered)} / {len(source_rows)} dòng dữ liệu gốc CSV.{sort_note}"
+            )
+
+    # =========================================================================
+    # TAB 1 ACTIONS
+    # =========================================================================
+    def _on_select_recent(self, _event=None):
+        sel = self.tree_recent.selection()
+        if not sel:
+            return
+        gid = sel[0]
+        self.var_game_id.set(gid)
+        self._preview_game(gid)
+
+    def pick_csv_file(self):
+        path = filedialog.askopenfilename(title="Chọn file GameResult_.csv", filetypes=[("CSV files", "*.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        gid = er.archive_custom_csv(path)
+        if not gid:
+            messagebox.showwarning("File không hợp lệ", "Không đọc được Game ID từ file CSV này.")
+            return
+        self.custom_selected_csv = path
+        self.refresh_recent(auto_select=False)
+        self.var_game_id.set(gid)
+        if self.tree_recent.exists(gid):
+            self.tree_recent.selection_set(gid)
+            self.tree_recent.focus(gid)
+        self._preview_game(gid)
+
+    def save_match_to_staging(self):
+        game_id = self.var_game_id.get().strip()
+        if not game_id:
+            messagebox.showwarning("Thiếu Game ID", "Vui lòng chọn một trận trong danh sách hoặc nhập Game ID.")
+            return
+        try:
+            round_num = int(self.var_round.get())
+            if round_num < 1:
+                raise ValueError
+        except (ValueError, tk.TclError):
+            messagebox.showwarning("Ván số không hợp lệ", "Vui lòng nhập số ván (>= 1).")
+            return
+
+        selected_csv = self._resolve_csv_for_game(game_id)
+        if not selected_csv:
+            messagebox.showwarning(
+                "Không tìm thấy CSV",
+                f"Không tìm thấy file CSV cho Game ID {game_id}.\n"
+                "Hãy xuất GameResult_.csv từ trong game hoặc bấm 'Chọn file CSV khác...'.",
+            )
+            return
+
+        ign_map, team_lookup, _teams, _blank = store.get_roster_maps(self.data)
+        squads, parsed_gid = er.parse_custom_game_csv(selected_csv, ign_map, team_lookup)
+        if not squads:
+            messagebox.showerror("Lỗi đọc CSV", "File CSV không đúng định dạng Custom Game Tournament của Eternal Return.")
+            return
+        game_id = parsed_gid or game_id
+
+        dup = [m for m in self.data["matches"] if str(m.get("game_id")) == str(game_id)]
+        if dup:
+            if not messagebox.askyesno(
+                "Trận đã có trong lịch sử",
+                f"Game ID {game_id} đã được lưu ở Tab 2.\nBạn vẫn muốn lưu thêm một lần nữa?",
+            ):
+                return
+
+        match_entry, filled_initial, auto_added = store.add_pending_match(self.data, game_id, round_num, squads, status="committed")
+        self._persist()
+
+        self.refresh_recent(auto_select=False)
+        self.refresh_staging(keep_selected_id=match_entry["id"])
+        self.refresh_summary()
+        self.load_roster_into_form()
+        self.refresh_analytics()
+
+        msg_lines = [f"Đã lưu Ván {round_num} (ID: {game_id}) vào Tab 2 và tính trực tiếp sang Tab 3."]
+        if filled_initial:
+            msg_lines.append("• Đây là trận đầu tiên: đã tự lấy tên 8 đội & 3 tuyển thủ chính vào Tab 4 (chừa trống ô Dự bị).")
+        if auto_added:
+            pairs = ", ".join(f"{t} → {p}" for t, p in auto_added)
+            msg_lines.append(f"• Phát hiện tên lạ cùng đội, đã tự thêm vào Tab 4 (Dự bị): {pairs}")
+
+        self._set_status(msg_lines[0])
+        messagebox.showinfo("Đã lưu trận đấu", "\n".join(msg_lines))
+
+    # =========================================================================
+    # TAB 2 ACTIONS
+    # =========================================================================
+    def _on_select_saved_match(self, _event=None):
+        sel = self.tree_matches.selection()
+        if not sel:
+            return
+        self._show_match_detail(sel[0])
+
+    def commit_selected_match(self):
+        m = self._find_match(self.selected_match_id)
+        if not m:
+            messagebox.showinfo("Chưa chọn ván", "Hãy chọn một ván trong danh sách ở Tab 2.")
+            return
+        if m.get("status") == "committed":
+            messagebox.showinfo("Đã chốt", f"Ván {m['round_num']} đã được cộng vào Tab 3 rồi.")
+            return
+        m["status"] = "committed"
+        self._persist()
+        self.refresh_staging(keep_selected_id=m["id"])
+        self.refresh_summary()
+        self._set_status(f"Đã chốt Ván {m['round_num']} (ID: {m['game_id']}) cộng vào Tab 3!")
+
+    def commit_all_pending(self):
+        count = 0
+        for m in self.data["matches"]:
+            if m.get("status") != "committed":
+                m["status"] = "committed"
+                count += 1
+        if count == 0:
+            messagebox.showinfo("Không có ván chờ", "Tất cả các ván đã được chốt cộng vào Tab 3.")
+            return
+        self._persist()
+        self.refresh_staging(keep_selected_id=self.selected_match_id)
+        self.refresh_summary()
+        self._set_status(f"Đã chốt tất cả {count} ván cộng vào Tab 3!")
+
+    def uncommit_selected_match(self):
+        m = self._find_match(self.selected_match_id)
+        if not m or m.get("status") != "committed":
+            return
+        m["status"] = "pending"
+        self._persist()
+        self.refresh_staging(keep_selected_id=m["id"])
+        self.refresh_summary()
+        self._set_status(f"Đã tạm bỏ Ván {m['round_num']} khỏi Tab 3.")
+
+    def uncommit_all_matches(self):
+        count = 0
+        for m in self.data["matches"]:
+            if m.get("status") == "committed":
+                m["status"] = "pending"
+                count += 1
+        if count == 0:
+            messagebox.showinfo("Không có ván đang tính", "Tất cả các ván hiện đã được bỏ khỏi Tab 3.")
+            return
+        self._persist()
+        self.refresh_staging(keep_selected_id=self.selected_match_id)
+        self.refresh_summary()
+        self._set_status(f"Đã bỏ tất cả {count} ván khỏi Tab 3.")
+
+    def edit_match_round(self):
+        m = self._find_match(self.selected_match_id)
+        if not m:
+            return
+        new_num = simpledialog.askinteger(
+            "Sửa số ván",
+            f"Nhập số ván mới cho Game ID {m['game_id']}:",
+            initialvalue=int(m.get("round_num") or 1),
+            minvalue=1,
+            maxvalue=999,
+            parent=self,
+        )
+        if new_num is None:
+            return
+        m["round_num"] = new_num
+        self._persist()
+        self.refresh_staging(keep_selected_id=m["id"])
+        self.refresh_analytics()
+        self.var_round.set(store.next_round_number(self.data))
+
+    def edit_day1_kills(self):
+        m = self._find_match(self.selected_match_id)
+        sel = self.tree_detail.selection()
+        if not m or not sel:
+            messagebox.showinfo("Chưa chọn đội", "Hãy chọn 1 dòng đội trong bảng chi tiết bên dưới.")
+            return
+        idx = int(sel[0])
+        sq = m["squads"][idx]
+        max_k = int(sq.get("team_kills") or 0)
+        new_d1 = simpledialog.askinteger(
+            "Sửa Kill Day 1",
+            f"Đội {sq['team_name']} (Tổng Kill: {max_k})\nNhập số Kill Day 1 (0–{max_k}):",
+            initialvalue=int(sq.get("day1_kills") or 0),
+            minvalue=0,
+            maxvalue=max_k,
+            parent=self,
+        )
+        if new_d1 is None:
+            return
+        sq["day1_kills"] = new_d1
+        self._persist()
+        self._show_match_detail(m["id"])
+        self.refresh_summary()
+        self._set_status(f"Đã cập nhật Kill Day 1 = {new_d1} cho {sq['team_name']} (Ván {m['round_num']}).")
+
+    def delete_selected_match(self):
+        m = self._find_match(self.selected_match_id)
+        if not m:
+            return
+        if not messagebox.askyesno("Xác nhận xóa", f"Xóa Ván {m['round_num']} (ID: {m['game_id']}) khỏi lịch sử Tab 2?"):
+            return
+        self.data["matches"] = [x for x in self.data["matches"] if x["id"] != m["id"]]
+        self._persist()
+        self.refresh_staging()
+        self.refresh_summary()
+        self.refresh_analytics()
+        self.var_round.set(store.next_round_number(self.data))
+        self._set_status(f"Đã xóa Ván {m['round_num']} (ID: {m['game_id']}).")
+
+    # =========================================================================
+    # TAB 3 ACTIONS (PENALTY & EXPORT EXCEL)
+    # =========================================================================
+    def _on_select_board_team(self, _event=None):
+        sel = self.tree_board.selection()
+        if sel:
+            self.var_pen_team.set(sel[0])
+
+    def apply_penalty(self, points, reason):
+        team = self.var_pen_team.get().strip()
+        if not team:
+            messagebox.showwarning("Chưa chọn đội", "Hãy chọn một đội trên bảng tổng kết hoặc trong ô chọn đội.")
+            return
+        store.add_penalty(self.data, team, points, reason)
+        self._persist()
+        self.refresh_summary()
+        self._set_status(f"Đã trừ {points:g} điểm cho {team} ({reason}).")
+
+    def apply_custom_penalty(self):
+        raw = self.var_pen_pts.get().strip().replace(",", ".")
+        try:
+            pts = float(raw)
+            if pts == 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning("Số điểm không hợp lệ", "Nhập số điểm phạt khác 0 (ví dụ: -1, -3 hoặc 1, 3).")
+            return
+        reason = self.var_pen_reason.get().strip() or "Phạt vi phạm"
+        self.apply_penalty(pts, reason)
+        self.var_pen_reason.set("")
+
+    def delete_selected_penalty(self):
+        sel = self.tree_pen.selection()
+        if not sel:
+            return
+        store.remove_penalty(self.data, sel[0])
+        self._persist()
+        self.refresh_summary()
+        self._set_status("Đã xóa dòng điểm phạt.")
+
+    def export_excel_dialog(self):
+        path = filedialog.asksaveasfilename(
+            title="Xuất kết quả ra file Excel",
+            initialdir=er.ROOT_DIR,
+            initialfile=os.path.basename(self.excel_path),
+            defaultextension=".xlsx",
+            filetypes=[("Excel Workbook", "*.xlsx")],
+        )
+        if not path:
+            return
+        while True:
+            try:
+                export_store_to_excel(self.data, path)
+                break
+            except PermissionError:
+                if not messagebox.askretrycancel(
+                    "File Excel đang mở",
+                    f"Không thể ghi vì file đang được mở:\n{path}\nHãy đóng Excel rồi bấm Retry.",
+                ):
+                    return
+        self._set_status(f"Đã xuất Excel thành công: {path}")
+        if messagebox.askyesno("Xuất thành công", f"Đã xuất file Excel tại:\n{path}\n\nBạn có muốn mở file ngay không?"):
+            os.startfile(path)
+
+    # =========================================================================
+    # TAB 4 ACTIONS (ROSTER)
+    # =========================================================================
+    def save_roster_from_form(self):
+        new_roster = []
+        for i, row_vars in enumerate(self.roster_entries):
+            new_roster.append({
+                "id": f"T{i + 1}",
+                "team_name": row_vars[0].get().strip(),
+                "players": [row_vars[1].get().strip(), row_vars[2].get().strip(), row_vars[3].get().strip()],
+                "sub": row_vars[4].get().strip(),
+            })
+        self.data["roster"] = new_roster
+        self._persist()
+        self.refresh_summary()
+        gid = self.var_game_id.get().strip()
+        if gid:
+            self._preview_game(gid)
+        self._set_status("Đã lưu Roster (Tab 4).")
+        messagebox.showinfo("Hoàn tất", "Đã lưu danh sách đội (Roster) vào ứng dụng!")
+
+    def scan_subs_from_history(self):
+        added = store.scan_all_history_for_subs(self.data)
+        self._persist()
+        self.load_roster_into_form()
+        self.refresh_summary()
+        if added:
+            detail = "\n".join(f"• {t} → {p}" for t, p in added)
+            self._set_status(f"Đã thêm {len(added)} tên dự bị mới từ lịch sử ván.")
+            messagebox.showinfo("Đã phát hiện dự bị mới", f"Đã tự động thêm vào ô Dự bị:\n{detail}")
+        else:
+            messagebox.showinfo("Không có tên lạ", "Tất cả tuyển thủ trong lịch sử ván đều đã có trong Roster.")
+
+    def clear_roster_form(self):
+        if not messagebox.askyesno("Xác nhận", "Xóa trắng toàn bộ ô Roster trên màn hình?\n(Chưa lưu cho đến khi bấm Lưu Roster.)"):
+            return
+        for row_vars in self.roster_entries:
+            for var in row_vars:
+                var.set("")
+
+    # =========================================================================
+    # RESET
+    # =========================================================================
+    def reset_tournament(self):
+        if not messagebox.askyesno(
+            "Xác nhận reset giải đấu",
+            "Xóa toàn bộ ván đấu, Roster và điểm phạt để bắt đầu giải mới?\n"
+            "(Dữ liệu cũ sẽ tự động sao lưu vào system/backups/.)",
+        ):
+            return
+        self.data, backup_path = store.reset_store(self.store_path)
+        self.refresh_all(auto_select_recent=True)
+        msg = f"Đã reset giải đấu. Bản cũ sao lưu tại: {os.path.basename(backup_path)}" if backup_path else "Đã reset giải đấu."
+        self._set_status(msg)
+        messagebox.showinfo("Hoàn tất", msg)
+
+
+def main():
+    try:
+        app = TournamentApp()
+        app.mainloop()
+    except Exception as exc:
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror("Lỗi khởi động", f"Không thể mở ứng dụng:\n{exc}")
+            root.destroy()
+        except Exception:
+            pass
+        raise
+
+
+if __name__ == "__main__":
+    main()
