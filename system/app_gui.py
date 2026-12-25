@@ -20,7 +20,7 @@ ANALYTICS_COLS = [
     ("rank", "Hạng", 52, "center"),
     ("teamName", "Tên đội", 125, "w"),
     ("nickname", "Tuyển thủ", 125, "w"),
-    ("character", "Tướng", 96, "center"),
+    ("character", "Tướng", 135, "center"),
     ("tournament total score", "Tổng Điểm", 78, "center"),
     ("tournament rank score", "Đ.Hạng", 64, "center"),
     ("tournament kill score", "Đ.Kill", 60, "center"),
@@ -277,7 +277,7 @@ class TournamentApp(tk.Tk):
     def _build_tab_staging(self):
         top_frame = tk.LabelFrame(
             self.tab_staging,
-            text="  Lịch sử các ván đã lưu (Đã cộng / Tạm bỏ khỏi Tab 3)  ",
+            text="  Lịch sử các ván đã lưu  ",
             font=("Segoe UI", 10, "bold"),
             bg="#F5F7FA",
             fg="#1F4E78",
@@ -286,21 +286,17 @@ class TournamentApp(tk.Tk):
         )
         top_frame.pack(fill="x")
 
-        cols_m = ("round", "game_id", "status", "saved_at", "top1", "teams")
+        cols_m = ("round", "game_id", "saved_at", "top1", "teams")
         self.tree_matches = ttk.Treeview(top_frame, columns=cols_m, show="headings", height=7)
         for key, title, width, anchor in [
-            ("round", "Ván", 78, "center"),
-            ("game_id", "Game ID", 125, "center"),
-            ("status", "Trạng thái", 115, "center"),
-            ("saved_at", "Thời gian lưu", 155, "center"),
-            ("top1", "Top 1", 180, "w"),
-            ("teams", "Số đội", 75, "center"),
+            ("round", "Ván", 80, "center"),
+            ("game_id", "Game ID", 130, "center"),
+            ("saved_at", "Thời gian lưu", 160, "center"),
+            ("top1", "Top 1", 200, "w"),
+            ("teams", "Số đội", 80, "center"),
         ]:
             self.tree_matches.heading(key, text=title)
             self.tree_matches.column(key, width=width, anchor=anchor, stretch=(key == "top1"))
-
-        self.tree_matches.tag_configure("pending", background="#FFF8DC")
-        self.tree_matches.tag_configure("committed", background="#EAF4EC")
 
         sb_m = ttk.Scrollbar(top_frame, orient="vertical", command=self.tree_matches.yview)
         self.tree_matches.configure(yscrollcommand=sb_m.set)
@@ -311,25 +307,7 @@ class TournamentApp(tk.Tk):
         btn_row = tk.Frame(self.tab_staging, bg="#F5F7FA")
         btn_row.pack(fill="x", pady=8)
 
-        tk.Button(
-            btn_row,
-            text="  Chốt cộng vào Tab 3  ",
-            font=("Segoe UI", 9, "bold"),
-            bg="#1B6B3A",
-            fg="white",
-            activebackground="#14522C",
-            activeforeground="white",
-            relief="flat",
-            padx=10,
-            pady=5,
-            cursor="hand2",
-            command=self.commit_selected_match,
-        ).pack(side="left")
-
-        ttk.Button(btn_row, text="Chốt tất cả", command=self.commit_all_pending).pack(side="left", padx=(8, 0))
-        ttk.Button(btn_row, text="Bỏ chốt", command=self.uncommit_selected_match).pack(side="left", padx=(8, 0))
-        ttk.Button(btn_row, text="Bỏ tất cả", command=self.uncommit_all_matches).pack(side="left", padx=(8, 0))
-        ttk.Button(btn_row, text="Sửa số ván", command=self.edit_match_round).pack(side="left", padx=(14, 0))
+        ttk.Button(btn_row, text="Sửa số ván", command=self.edit_match_round).pack(side="left")
         ttk.Button(btn_row, text="Xóa ván", command=self.delete_selected_match).pack(side="right")
 
         detail_frame = tk.LabelFrame(
@@ -601,6 +579,20 @@ class TournamentApp(tk.Tk):
         ent_s.bind("<KeyRelease>", lambda _e: self._apply_analytics_filter())
 
         ttk.Button(filter_row, text="Làm mới", command=self.refresh_analytics).pack(side="right")
+        tk.Button(
+            filter_row,
+            text="  Thống kê Pick / Ban  ",
+            font=("Segoe UI", 9, "bold"),
+            bg="#1F4E78",
+            fg="white",
+            activebackground="#163A5A",
+            activeforeground="white",
+            relief="flat",
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            command=self.open_pick_ban_window,
+        ).pack(side="right", padx=(0, 8))
 
         table_frame = tk.Frame(self.tab_analytics, bg="#F5F7FA")
         table_frame.pack(fill="both", expand=True)
@@ -703,9 +695,7 @@ class TournamentApp(tk.Tk):
             self.tree_recent.insert("", "end", iid=gid, values=(idx, gid, dt_str, note))
 
         self.var_round.set(store.next_round_number(self.data))
-        total_n = len(self.data["matches"])
-        committed_n = sum(1 for m in self.data["matches"] if m.get("status") == "committed")
-        self.lbl_tab1_summary.config(text=f"Đã lưu: {total_n} ván  |  Đang tính: {committed_n}")
+        self.lbl_tab1_summary.config(text=f"Đã lưu: {len(self.data['matches'])} ván")
 
         if auto_select:
             default_gid = self.current_csv_gid or (self.recent_matches[0][0] if self.recent_matches else "")
@@ -724,8 +714,6 @@ class TournamentApp(tk.Tk):
 
         for m in self.data["matches"]:
             mid = m["id"]
-            st = m.get("status", "pending")
-            st_label = "Đã cộng" if st == "committed" else "Tạm bỏ"
             top1_name = ""
             for sq in m.get("squads", []):
                 if sq.get("game_rank") == 1:
@@ -738,12 +726,10 @@ class TournamentApp(tk.Tk):
                 values=(
                     f"Ván {m.get('round_num', '')}",
                     m.get("game_id", ""),
-                    st_label,
                     m.get("saved_at", ""),
                     top1_name,
                     len(m.get("squads", [])),
                 ),
-                tags=(st,),
             )
 
         children = self.tree_matches.get_children()
@@ -761,9 +747,7 @@ class TournamentApp(tk.Tk):
             for item in self.tree_detail.get_children():
                 self.tree_detail.delete(item)
 
-        total_n = len(self.data["matches"])
-        committed_n = sum(1 for m in self.data["matches"] if m.get("status") == "committed")
-        self.lbl_tab1_summary.config(text=f"Đã lưu: {total_n} ván  |  Đang tính: {committed_n}")
+        self.lbl_tab1_summary.config(text=f"Đã lưu: {len(self.data['matches'])} ván")
 
     def _find_match(self, mid):
         for m in self.data["matches"]:
@@ -779,8 +763,8 @@ class TournamentApp(tk.Tk):
         self._fill_squad_tree(self.tree_detail, m.get("squads", []))
 
     def refresh_summary(self):
-        ranked, committed_n = store.compute_standings(self.data, only_committed=True)
-        self.lbl_sum_rounds.config(text=f"({committed_n} ván đang tính)")
+        ranked, match_count = store.compute_standings(self.data)
+        self.lbl_sum_rounds.config(text=f"({match_count} ván)")
 
         for item in self.tree_board.get_children():
             self.tree_board.delete(item)
@@ -800,7 +784,9 @@ class TournamentApp(tk.Tk):
             )
 
         self.cmb_pen_team["values"] = team_names
-        if team_names and self.var_pen_team.get() not in team_names:
+        if not team_names:
+            self.var_pen_team.set("")
+        elif self.var_pen_team.get() not in team_names:
             self.var_pen_team.set(team_names[0])
 
         for item in self.tree_pen.get_children():
@@ -905,7 +891,7 @@ class TournamentApp(tk.Tk):
                     "count": 0,
                     "sums": {c: 0.0 for c in sum_cols},
                     "avgs": {c: 0.0 for c in avg_cols},
-                    "chars": [],
+                    "chars": {},
                     "weapons": [],
                     "masteries": [],
                     "rounds": set(),
@@ -920,7 +906,10 @@ class TournamentApp(tk.Tk):
                 g["sums"][c] += to_num(r.get(c))
             for c in avg_cols:
                 g["avgs"][c] += to_num(r.get(c))
-            for field, bucket in (("character", "chars"), ("weapon", "weapons"), ("best weapon mastery", "masteries")):
+            ch = (r.get("character") or "").strip()
+            if ch:
+                g["chars"][ch] = g["chars"].get(ch, 0) + 1
+            for field, bucket in (("weapon", "weapons"), ("best weapon mastery", "masteries")):
                 val = (r.get(field) or "").strip()
                 if val and val not in g[bucket]:
                     g[bucket].append(val)
@@ -928,13 +917,15 @@ class TournamentApp(tk.Tk):
         merged = []
         for g in grouped.values():
             cnt = g["count"]
+            char_items = sorted(g["chars"].items(), key=lambda kv: (-kv[1], kv[0].lower()))
+            char_str = ", ".join(f"{ch} ({n})" if n > 1 else ch for ch, n in char_items) or "-"
             out = {
                 "round": f"{cnt} ván",
                 "_round_num": cnt,
                 "gameId": f"{cnt} trận",
                 "teamName": g["teamName"],
                 "nickname": g["nickname"],
-                "character": ", ".join(g["chars"]) or "-",
+                "character": char_str,
                 "weapon": ", ".join(g["weapons"]) or "-",
                 "best weapon mastery": ", ".join(g["masteries"]) or "-",
                 "killer": "-",
@@ -994,6 +985,271 @@ class TournamentApp(tk.Tk):
             self.lbl_ana_count.config(
                 text=f"Đang hiển thị {len(filtered)} / {len(source_rows)} dòng dữ liệu gốc CSV.{sort_note}"
             )
+
+    def _compute_erm_bans(self, target_round):
+        """
+        Luật ERM: trong 1 ván r (< target_round), nếu 1 tướng được pick k >= 3 lần:
+        ban_games = k - 2 (3->1, 4->2, 5->3), cấm ở các ván [r+1 .. r+ban_games].
+        Trả về list dict đã sắp theo (ban_until desc, char asc).
+        """
+        per_round = {}
+        for r in self._analytics_cache:
+            rnum = int(r.get("_round_num") or 0)
+            ch = (r.get("character") or "").strip()
+            if rnum <= 0 or rnum >= target_round or not ch:
+                continue
+            bucket = per_round.setdefault(rnum, {})
+            bucket[ch] = bucket.get(ch, 0) + 1
+
+        active = {}
+        for rnum in sorted(per_round.keys()):
+            for ch, k in per_round[rnum].items():
+                if k < 3:
+                    continue
+                ban_len = k - 2
+                ban_until = rnum + ban_len
+                if target_round <= ban_until:
+                    prev = active.get(ch)
+                    if not prev or ban_until > prev["ban_until"] or (ban_until == prev["ban_until"] and k > prev["picks"]):
+                        active[ch] = {
+                            "character": ch,
+                            "trigger_round": rnum,
+                            "picks": k,
+                            "ban_len": ban_len,
+                            "ban_start": rnum + 1,
+                            "ban_until": ban_until,
+                            "remaining": ban_until - target_round + 1,
+                        }
+        return sorted(active.values(), key=lambda x: (-x["remaining"], -x["picks"], x["character"].lower()))
+
+    def _compute_kel_summary(self):
+        """
+        Luật KEL: chỉ liệt kê các đội đã có tướng pick >= 2 lần và chỉ hiện các tướng đó (ẩn tướng pick 1 lần).
+        """
+        ign_map, team_lookup, _teams, _blank = store.get_roster_maps(self.data)
+        team_picks = {}
+        for r in self._analytics_cache:
+            ch = (r.get("character") or "").strip()
+            if not ch:
+                continue
+            ign = (r.get("nickname") or "").strip().lower()
+            raw_t = (r.get("teamName") or "").strip()
+            tname = ign_map.get(ign) or team_lookup.get(raw_t.lower()) or raw_t or "Chưa rõ"
+            bucket = team_picks.setdefault(tname, {})
+            bucket[ch] = bucket.get(ch, 0) + 1
+
+        result = []
+        for tname in sorted(team_picks.keys(), key=lambda x: x.lower()):
+            banned_items = sorted(
+                ((ch, n) for ch, n in team_picks[tname].items() if n >= 2),
+                key=lambda kv: (-kv[1], kv[0].lower()),
+            )
+            if not banned_items:
+                continue
+            banned_str = ", ".join(f"{ch} ({n})" for ch, n in banned_items)
+            result.append({"team": tname, "picked": banned_str})
+        return result
+
+    def open_pick_ban_window(self):
+        if not self._analytics_cache:
+            messagebox.showinfo("Chưa có dữ liệu", "Chưa có ván đấu nào trong lịch sử để thống kê Pick / Ban.")
+            return
+
+        win = tk.Toplevel(self)
+        win.title("Thống kê Pick / Ban (Luật ERM & KEL)")
+        win.geometry("820x600")
+        win.minsize(700, 480)
+        win.configure(bg="#F5F7FA")
+        win.transient(self)
+
+        nb = ttk.Notebook(win)
+        nb.pack(fill="both", expand=True, padx=12, pady=10)
+
+        tab_erm = tk.Frame(nb, bg="#F5F7FA", padx=10, pady=8)
+        tab_kel = tk.Frame(nb, bg="#F5F7FA", padx=10, pady=8)
+        nb.add(tab_erm, text="  ERM — Ban toàn giải (3/4/5 pick)  ")
+        nb.add(tab_kel, text="  KEL — Cấm trùng theo đội  ")
+
+        # ---------- TAB ERM ----------
+        ctrl_erm = tk.Frame(tab_erm, bg="#F5F7FA")
+        ctrl_erm.pack(fill="x", pady=(0, 8))
+
+        tk.Label(ctrl_erm, text="Chuẩn bị cho ván số:", font=("Segoe UI", 10, "bold"), bg="#F5F7FA").pack(side="left")
+        default_next = store.next_round_number(self.data)
+        var_target = tk.IntVar(value=default_next)
+        spin_target = ttk.Spinbox(ctrl_erm, from_=2, to=99, textvariable=var_target, width=5, font=("Segoe UI", 10))
+        spin_target.pack(side="left", padx=(6, 14))
+
+        tk.Label(
+            ctrl_erm,
+            text="Luật: 3 pick → ban 1 game | 4 pick → ban 2 game | 5 pick → ban 3 game",
+            font=("Segoe UI", 9, "italic"),
+            fg="#555",
+            bg="#F5F7FA",
+        ).pack(side="left")
+
+        btn_copy_erm = ttk.Button(ctrl_erm, text="Copy danh sách Ban")
+        btn_copy_erm.pack(side="right")
+
+        ban_frame = tk.LabelFrame(
+            tab_erm,
+            text="  Tướng đang bị BAN (ERM)  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#F5F7FA",
+            fg="#B00020",
+            padx=8,
+            pady=6,
+        )
+        ban_frame.pack(fill="x", pady=(0, 10))
+
+        cols_ban = ("char", "trigger", "picks", "duration", "range", "rem")
+        tree_ban = ttk.Treeview(ban_frame, columns=cols_ban, show="headings", height=6)
+        for key, title, width, anchor in [
+            ("char", "Tướng bị BAN", 145, "w"),
+            ("trigger", "Ván pick", 85, "center"),
+            ("picks", "Số pick", 75, "center"),
+            ("duration", "Số game ban", 95, "center"),
+            ("range", "Cấm ở các ván", 130, "center"),
+            ("rem", "Còn lại (tính từ ván này)", 160, "center"),
+        ]:
+            tree_ban.heading(key, text=title)
+            tree_ban.column(key, width=width, anchor=anchor, stretch=(key == "char"))
+        sb_ban = ttk.Scrollbar(ban_frame, orient="vertical", command=tree_ban.yview)
+        tree_ban.configure(yscrollcommand=sb_ban.set)
+        tree_ban.pack(side="left", fill="x", expand=True)
+        sb_ban.pack(side="right", fill="y")
+
+        pick_frame = tk.LabelFrame(
+            tab_erm,
+            text="  Tần suất pick theo ván  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#F5F7FA",
+            fg="#1F4E78",
+            padx=8,
+            pady=6,
+        )
+        pick_frame.pack(fill="both", expand=True)
+
+        p_ctrl = tk.Frame(pick_frame, bg="#F5F7FA")
+        p_ctrl.pack(fill="x", pady=(0, 6))
+        tk.Label(p_ctrl, text="Xem ván:", font=("Segoe UI", 9, "bold"), bg="#F5F7FA").pack(side="left")
+
+        round_labels = []
+        for m in self.data.get("matches", []):
+            rl = f"Ván {m.get('round_num', '')} ({m.get('game_id', '')})"
+            if rl not in round_labels:
+                round_labels.append(rl)
+        pick_opts = ["Tất cả các ván"] + round_labels
+        var_pick_scope = tk.StringVar(value=(round_labels[-1] if round_labels else "Tất cả các ván"))
+        cmb_pick = ttk.Combobox(p_ctrl, textvariable=var_pick_scope, values=pick_opts, state="readonly", width=24)
+        cmb_pick.pack(side="left", padx=(6, 0))
+
+        cols_pf = ("char", "count", "note")
+        tree_pf = ttk.Treeview(pick_frame, columns=cols_pf, show="headings", height=8)
+        for key, title, width, anchor in [
+            ("char", "Tướng", 180, "w"),
+            ("count", "Số lần pick", 110, "center"),
+            ("note", "Ghi chú ERM", 260, "w"),
+        ]:
+            tree_pf.heading(key, text=title)
+            tree_pf.column(key, width=width, anchor=anchor, stretch=(key == "note"))
+        sb_pf = ttk.Scrollbar(pick_frame, orient="vertical", command=tree_pf.yview)
+        tree_pf.configure(yscrollcommand=sb_pf.set)
+        tree_pf.pack(side="left", fill="both", expand=True)
+        sb_pf.pack(side="right", fill="y")
+
+        latest_bans = []
+
+        def render_erm(*_args):
+            nonlocal latest_bans
+            try:
+                t_round = max(2, int(var_target.get()))
+            except (ValueError, tk.TclError):
+                return
+            ban_frame.config(text=f"  Tướng đang bị BAN cho Ván {t_round} (ERM)  ")
+            for item in tree_ban.get_children():
+                tree_ban.delete(item)
+            latest_bans = self._compute_erm_bans(t_round)
+            for b in latest_bans:
+                rng = f"Ván {b['ban_start']}" if b["ban_start"] == b["ban_until"] else f"Ván {b['ban_start']}–{b['ban_until']}"
+                tree_ban.insert(
+                    "",
+                    "end",
+                    values=(
+                        b["character"],
+                        f"Ván {b['trigger_round']}",
+                        b["picks"],
+                        f"{b['ban_len']} game",
+                        rng,
+                        f"Còn {b['remaining']} game",
+                    ),
+                )
+
+            scope = var_pick_scope.get()
+            counts = {}
+            for r in self._analytics_cache:
+                if scope != "Tất cả các ván" and r.get("_round_label") != scope:
+                    continue
+                ch = (r.get("character") or "").strip()
+                if ch:
+                    counts[ch] = counts.get(ch, 0) + 1
+            for item in tree_pf.get_children():
+                tree_pf.delete(item)
+            for ch, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].lower())):
+                note = f"BAN {cnt - 2} game tiếp theo" if (scope != "Tất cả các ván" and cnt >= 3) else ""
+                tree_pf.insert("", "end", values=(ch, cnt, note))
+
+        def copy_erm_bans():
+            try:
+                t_round = max(2, int(var_target.get()))
+            except (ValueError, tk.TclError):
+                t_round = default_next
+            if not latest_bans:
+                txt = f"BAN Ván {t_round} (ERM): Không có tướng nào bị ban."
+            else:
+                parts = []
+                for b in latest_bans:
+                    rng = f"V{b['ban_start']}" if b["ban_start"] == b["ban_until"] else f"V{b['ban_start']}-V{b['ban_until']}"
+                    parts.append(f"{b['character']} ({b['picks']} pick, cấm {rng})")
+                txt = f"BAN Ván {t_round} (ERM): " + ", ".join(parts)
+            win.clipboard_clear()
+            win.clipboard_append(txt)
+            messagebox.showinfo("Đã copy", txt, parent=win)
+
+        btn_copy_erm.config(command=copy_erm_bans)
+        var_target.trace_add("write", render_erm)
+        spin_target.config(command=render_erm)
+        cmb_pick.bind("<<ComboboxSelected>>", render_erm)
+
+        # ---------- TAB KEL ----------
+        tk.Label(
+            tab_kel,
+            text="Luật KEL: Danh sách các đội đã có tướng bị ban (pick ≥ 2 lần). Các tướng pick 1 lần được ẩn.",
+            font=("Segoe UI", 9, "italic"),
+            fg="#555",
+            bg="#F5F7FA",
+        ).pack(anchor="w", pady=(0, 8))
+
+        kel_frame = tk.Frame(tab_kel, bg="#F5F7FA")
+        kel_frame.pack(fill="both", expand=True)
+
+        cols_k = ("team", "picked")
+        tree_kel = ttk.Treeview(kel_frame, columns=cols_k, show="headings")
+        for key, title, width, anchor in [
+            ("team", "Tên đội", 160, "w"),
+            ("picked", "Tướng đã bị ban (≥ 2 lần)", 590, "w"),
+        ]:
+            tree_kel.heading(key, text=title)
+            tree_kel.column(key, width=width, anchor=anchor, stretch=(key == "picked"))
+        sb_k = ttk.Scrollbar(kel_frame, orient="vertical", command=tree_kel.yview)
+        tree_kel.configure(yscrollcommand=sb_k.set)
+        tree_kel.pack(side="left", fill="both", expand=True)
+        sb_k.pack(side="right", fill="y")
+
+        for item in self._compute_kel_summary():
+            tree_kel.insert("", "end", values=(item["team"], item["picked"]))
+
+        render_erm()
 
     # =========================================================================
     # TAB 1 ACTIONS
@@ -1087,58 +1343,6 @@ class TournamentApp(tk.Tk):
             return
         self._show_match_detail(sel[0])
 
-    def commit_selected_match(self):
-        m = self._find_match(self.selected_match_id)
-        if not m:
-            messagebox.showinfo("Chưa chọn ván", "Hãy chọn một ván trong danh sách ở Tab 2.")
-            return
-        if m.get("status") == "committed":
-            messagebox.showinfo("Đã chốt", f"Ván {m['round_num']} đã được cộng vào Tab 3 rồi.")
-            return
-        m["status"] = "committed"
-        self._persist()
-        self.refresh_staging(keep_selected_id=m["id"])
-        self.refresh_summary()
-        self._set_status(f"Đã chốt Ván {m['round_num']} (ID: {m['game_id']}) cộng vào Tab 3!")
-
-    def commit_all_pending(self):
-        count = 0
-        for m in self.data["matches"]:
-            if m.get("status") != "committed":
-                m["status"] = "committed"
-                count += 1
-        if count == 0:
-            messagebox.showinfo("Không có ván chờ", "Tất cả các ván đã được chốt cộng vào Tab 3.")
-            return
-        self._persist()
-        self.refresh_staging(keep_selected_id=self.selected_match_id)
-        self.refresh_summary()
-        self._set_status(f"Đã chốt tất cả {count} ván cộng vào Tab 3!")
-
-    def uncommit_selected_match(self):
-        m = self._find_match(self.selected_match_id)
-        if not m or m.get("status") != "committed":
-            return
-        m["status"] = "pending"
-        self._persist()
-        self.refresh_staging(keep_selected_id=m["id"])
-        self.refresh_summary()
-        self._set_status(f"Đã tạm bỏ Ván {m['round_num']} khỏi Tab 3.")
-
-    def uncommit_all_matches(self):
-        count = 0
-        for m in self.data["matches"]:
-            if m.get("status") == "committed":
-                m["status"] = "pending"
-                count += 1
-        if count == 0:
-            messagebox.showinfo("Không có ván đang tính", "Tất cả các ván hiện đã được bỏ khỏi Tab 3.")
-            return
-        self._persist()
-        self.refresh_staging(keep_selected_id=self.selected_match_id)
-        self.refresh_summary()
-        self._set_status(f"Đã bỏ tất cả {count} ván khỏi Tab 3.")
-
     def edit_match_round(self):
         m = self._find_match(self.selected_match_id)
         if not m:
@@ -1191,9 +1395,13 @@ class TournamentApp(tk.Tk):
         if not messagebox.askyesno("Xác nhận xóa", f"Xóa Ván {m['round_num']} (ID: {m['game_id']}) khỏi lịch sử Tab 2?"):
             return
         self.data["matches"] = [x for x in self.data["matches"] if x["id"] != m["id"]]
+        if not self.data["matches"]:
+            self.data["roster"] = store.empty_roster()
+            self.data["penalties"] = []
         self._persist()
         self.refresh_staging()
         self.refresh_summary()
+        self.load_roster_into_form()
         self.refresh_analytics()
         self.var_round.set(store.next_round_number(self.data))
         self._set_status(f"Đã xóa Ván {m['round_num']} (ID: {m['game_id']}).")
@@ -1260,7 +1468,14 @@ class TournamentApp(tk.Tk):
                     return
         self._set_status(f"Đã xuất Excel thành công: {path}")
         if messagebox.askyesno("Xuất thành công", f"Đã xuất file Excel tại:\n{path}\n\nBạn có muốn mở file ngay không?"):
-            os.startfile(path)
+            try:
+                os.startfile(path)
+            except OSError:
+                messagebox.showinfo(
+                    "Chưa có ứng dụng mở Excel",
+                    f"Máy chưa có phần mềm mở file .xlsx.\n\nFile đã được lưu tại:\n{path}\n\n"
+                    "Bạn có thể tải file này lên Google Sheets trên web để xem.",
+                )
 
     # =========================================================================
     # TAB 4 ACTIONS (ROSTER)

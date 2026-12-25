@@ -388,13 +388,15 @@ def compute_squad_score(squad, rules):
     return rank_pts, kill_pts, rank_pts + kill_pts
 
 
-def compute_standings(data, only_committed=True):
+def compute_standings(data, only_committed=False):
     """
-    Tính bảng tổng kết cho Tab 3 và xuất Excel.
-    - Chỉ tính các ván có status == 'committed' (khi only_committed=True).
+    Tính bảng tổng kết cho Tab 3 và xuất Excel (tính toàn bộ lịch sử ván đang có ở Tab 2).
     - Total Score = Tổng Điểm Hạng + Kill Score + Penalty (Penalty lưu số âm, ví dụ -1, -3).
     - Tie-breaker: Total Score -> Tổng Kill -> Số Top 1 -> Hạng cao nhất từng ván.
     """
+    if not data.get("matches"):
+        return [], 0
+
     rules = data.get("rules", DEFAULT_RULES)
     scores = {}
 
@@ -416,11 +418,9 @@ def compute_standings(data, only_committed=True):
         if tname:
             ensure_team(tname)
 
-    committed_count = 0
+    match_count = 0
     for match in data.get("matches", []):
-        if only_committed and match.get("status") != "committed":
-            continue
-        committed_count += 1
+        match_count += 1
         for sq in match.get("squads", []):
             tname = (sq.get("team_name") or "").strip()
             if not tname:
@@ -455,7 +455,7 @@ def compute_standings(data, only_committed=True):
         key=lambda item: (item[1]["total_score"], item[1]["kills"], item[1]["wins"], -item[1]["best_rank"]),
         reverse=True,
     )
-    return ranked, committed_count
+    return ranked, match_count
 
 
 def add_penalty(data, team_name, points, reason=""):

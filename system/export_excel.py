@@ -105,8 +105,8 @@ def export_store_to_excel(data, excel_path):
     ws_board["A1"] = "BẢNG TỔNG KẾT GIẢI ĐẤU (LEADERBOARD)"
     ws_board["A1"].font = font_title
 
-    ranked, committed_count = store.compute_standings(data, only_committed=True)
-    ws_board["A2"] = f"Số ván đã chốt cộng điểm: {committed_count} | Tie-breaker: Total Score → Tổng Kill → Số Top 1 → Hạng cao nhất."
+    ranked, match_count = store.compute_standings(data)
+    ws_board["A2"] = f"Số ván: {match_count} | Tie-breaker: Total Score → Tổng Kill → Số Top 1 → Hạng cao nhất."
     ws_board["A2"].font = Font(name="Segoe UI", size=9, italic=True, color="595959")
 
     headers_lb = ["Hạng", "Tên Đội", "Kill Score", "Penalty", "Total Score", "Điểm Hạng", "Tổng Kill", "Số Top 1"]
@@ -172,9 +172,9 @@ def export_store_to_excel(data, excel_path):
     for col_l, w in (("A", 9), ("B", 22), ("C", 13), ("D", 12), ("E", 14), ("F", 13), ("G", 12), ("H", 11)):
         ws_board.column_dimensions[col_l].width = w
 
-    # 4. MATCHES (chỉ các ván Đã cộng)
+    # 4. MATCHES (toàn bộ các ván trong lịch sử)
     ws_matches = wb.create_sheet(title="Matches")
-    ws_matches["A1"] = "CHI TIẾT KẾT QUẢ CÁC VÁN ĐÃ CHỐT"
+    ws_matches["A1"] = "CHI TIẾT KẾT QUẢ CÁC VÁN ĐẤU"
     ws_matches["A1"].font = font_title
     headers_matches = [
         "Ván (Round)", "Mã Trận (Game ID)", "Tên Đội", "Hạng Ván",
@@ -189,8 +189,6 @@ def export_store_to_excel(data, excel_path):
 
     curr_row = 4
     for match in data.get("matches", []):
-        if match.get("status") != "committed":
-            continue
         rlabel = f"Ván {match.get('round_num', '')}"
         gid = str(match.get("game_id", ""))
         for sq in match.get("squads", []):
