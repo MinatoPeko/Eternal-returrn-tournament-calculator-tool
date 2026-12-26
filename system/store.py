@@ -18,9 +18,17 @@ DEFAULT_RULES = {
 }
 
 
+DEFAULT_MINI_BOARD = {
+    "title": "LEADERBOARD",
+    "top_n": 4,
+    "zoom": 150,
+    "use_tags": False,
+}
+
+
 def empty_roster():
     return [
-        {"id": f"T{i + 1}", "team_name": "", "players": ["", "", ""], "sub": ""}
+        {"id": f"T{i + 1}", "team_name": "", "players": ["", "", ""], "sub": "", "tag": ""}
         for i in range(8)
     ]
 
@@ -32,6 +40,7 @@ def default_store():
         "roster": empty_roster(),
         "matches": [],
         "penalties": [],
+        "mini_board": copy.deepcopy(DEFAULT_MINI_BOARD),
     }
 
 
@@ -93,6 +102,7 @@ def _normalize_store(data):
                 "team_name": str(item.get("team_name") or "").strip(),
                 "players": padded,
                 "sub": str(item.get("sub") or "").strip(),
+                "tag": str(item.get("tag") or "").strip(),
             }
         base["roster"] = norm_roster
 
@@ -100,6 +110,18 @@ def _normalize_store(data):
         base["matches"] = data["matches"]
     if isinstance(data.get("penalties"), list):
         base["penalties"] = data["penalties"]
+    if isinstance(data.get("mini_board"), dict):
+        mb = data["mini_board"]
+        base["mini_board"]["title"] = str(mb.get("title") or "LEADERBOARD")
+        try:
+            base["mini_board"]["top_n"] = max(0, min(8, int(mb.get("top_n", 4))))
+        except (TypeError, ValueError):
+            base["mini_board"]["top_n"] = 4
+        try:
+            base["mini_board"]["zoom"] = max(100, min(250, int(mb.get("zoom", 150))))
+        except (TypeError, ValueError):
+            base["mini_board"]["zoom"] = 150
+        base["mini_board"]["use_tags"] = bool(mb.get("use_tags", False))
     return base
 
 

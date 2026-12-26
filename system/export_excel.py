@@ -13,9 +13,7 @@ def export_store_to_excel(data, excel_path):
     wb.remove(wb.active)
 
     header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
-    gold_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
-    silver_fill = PatternFill(start_color="F2F2F2", end_color="F2F2F2", fill_type="solid")
-    bronze_fill = PatternFill(start_color="FCE4D6", end_color="FCE4D6", fill_type="solid")
+    top4_fill = PatternFill(start_color="DCEAF7", end_color="DCEAF7", fill_type="solid")
     pen_fill = PatternFill(start_color="FDECEA", end_color="FDECEA", fill_type="solid")
 
     font_title = Font(name="Segoe UI", size=15, bold=True, color="1F4E78")
@@ -109,21 +107,22 @@ def export_store_to_excel(data, excel_path):
     ws_board["A2"] = f"Số ván: {match_count} | Tie-breaker: Total Score → Tổng Kill → Số Top 1 → Hạng cao nhất."
     ws_board["A2"].font = Font(name="Segoe UI", size=9, italic=True, color="595959")
 
-    headers_lb = ["Hạng", "Tên Đội", "Kill Score", "Penalty", "Total Score", "Điểm Hạng", "Tổng Kill", "Số Top 1"]
+    headers_lb = ["Hạng", "Tên Đội", "Kill Score", "Total Score", "Penalty", "Điểm Hạng", "Tổng Kill", "Số Top 1"]
     for col_idx, h in enumerate(headers_lb, start=1):
         c = ws_board.cell(3, col_idx, h)
         c.fill = header_fill
         c.font = font_header
         c.alignment = Alignment(horizontal="center", vertical="center")
 
+    top_n = max(0, min(8, int(data.get("mini_board", {}).get("top_n", 4))))
     for i, (tname, s) in enumerate(ranked, start=1):
         row = i + 3
         vals = [
             i,
             tname,
             s["kill_pts"],
+            f"=C{row}+E{row}+F{row}",
             s["penalty"],
-            f"=C{row}+D{row}+F{row}",
             s["rank_pts"],
             s["kills"],
             s["wins"],
@@ -132,21 +131,20 @@ def export_store_to_excel(data, excel_path):
             c = ws_board.cell(row, col_idx, val)
             c.border = thin_border
             c.alignment = Alignment(horizontal="left" if col_idx == 2 else "center")
-            if col_idx == 5:
+            if col_idx == 4:
                 c.font = Font(name="Segoe UI", size=12, bold=True, color="1F4E78")
             elif col_idx in (1, 2):
                 c.font = font_bold
-            elif col_idx == 4 and s["penalty"] < 0:
+            elif col_idx == 5 and s["penalty"] < 0:
                 c.font = Font(name="Segoe UI", size=11, bold=True, color="B00020")
                 c.fill = pen_fill
             else:
                 c.font = font_regular
-        if i == 1:
-            ws_board.cell(row, 1).fill = gold_fill
-        elif i == 2:
-            ws_board.cell(row, 1).fill = silver_fill
-        elif i == 3:
-            ws_board.cell(row, 1).fill = bronze_fill
+        if 1 <= i <= top_n:
+            for col_idx in range(1, 9):
+                if col_idx == 5 and s["penalty"] < 0:
+                    continue
+                ws_board.cell(row, col_idx).fill = top4_fill
 
     # Chi tiết các dòng Penalty (nếu có)
     penalties = data.get("penalties", [])

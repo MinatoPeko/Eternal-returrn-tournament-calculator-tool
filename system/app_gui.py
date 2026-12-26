@@ -135,7 +135,7 @@ class TournamentApp(tk.Tk):
             bg="#1F4E78",
         ).pack(anchor="w", pady=(2, 0))
 
-        # 5 Tabs
+        # 6 Tabs
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=12, pady=(8, 4))
 
@@ -144,18 +144,25 @@ class TournamentApp(tk.Tk):
         self.tab_summary = tk.Frame(self.notebook, bg="#F5F7FA", padx=10, pady=8)
         self.tab_roster = tk.Frame(self.notebook, bg="#F5F7FA", padx=10, pady=8)
         self.tab_analytics = tk.Frame(self.notebook, bg="#F5F7FA", padx=10, pady=8)
+        self.tab_mini = tk.Frame(self.notebook, bg="#F5F7FA", padx=10, pady=8)
 
         self.notebook.add(self.tab_import, text="1. Nhập trận")
         self.notebook.add(self.tab_staging, text="2. Lịch sử & Chi tiết ván")
         self.notebook.add(self.tab_summary, text="3. Bảng tổng kết")
         self.notebook.add(self.tab_roster, text="4. Quản lý đội (Roster)")
         self.notebook.add(self.tab_analytics, text="5. Phân tích (22 chỉ số)")
+        self.notebook.add(self.tab_mini, text="6. BXH Mini")
+
+        self._mini_popout = None
+        self._mini_popout_canvas = None
+        self._mini_tag_vars = []
 
         self._build_tab_import()
         self._build_tab_staging()
         self._build_tab_summary()
         self._build_tab_roster()
         self._build_tab_analytics()
+        self._build_tab_mini()
 
         # Footer
         footer = tk.Frame(self, bg="#E6ECF2", padx=14, pady=6)
@@ -380,22 +387,21 @@ class TournamentApp(tk.Tk):
         board_frame = tk.Frame(self.tab_summary, bg="#F5F7FA")
         board_frame.pack(fill="x")
 
-        # Đúng 5 cột gọn theo yêu cầu: Hạng | Tên đội | Kill Score | Penalty | Total Score
-        cols_b = ("rank", "team", "kill_score", "penalty", "total_score")
+        # Đúng 5 cột gọn theo yêu cầu: Hạng | Tên đội | Kill Score | Total Score | Penalty
+        cols_b = ("rank", "team", "kill_score", "total_score", "penalty")
         self.tree_board = ttk.Treeview(board_frame, columns=cols_b, show="headings", height=9)
         for key, title, width, anchor in [
             ("rank", "Hạng", 80, "center"),
             ("team", "Tên đội", 280, "w"),
             ("kill_score", "Kill Score", 150, "center"),
-            ("penalty", "Penalty", 130, "center"),
             ("total_score", "Total Score", 160, "center"),
+            ("penalty", "Penalty", 130, "center"),
         ]:
             self.tree_board.heading(key, text=title)
             self.tree_board.column(key, width=width, anchor=anchor, stretch=(key == "team"))
 
-        self.tree_board.tag_configure("top1", background="#FFF2CC", font=("Segoe UI", 10, "bold"))
-        self.tree_board.tag_configure("top2", background="#F2F2F2")
-        self.tree_board.tag_configure("top3", background="#FCE4D6")
+        self.tree_board.tag_configure("top1", background="#DCEAF7", font=("Segoe UI", 10, "bold"))
+        self.tree_board.tag_configure("top_other", background="#DCEAF7")
         self.tree_board.bind("<<TreeviewSelect>>", self._on_select_board_team)
 
         self.tree_board.pack(fill="x", expand=False, pady=(0, 8))
@@ -617,6 +623,266 @@ class TournamentApp(tk.Tk):
         self.lbl_ana_count.pack(anchor="w", pady=(5, 0))
 
     # =========================================================================
+    # TAB 6: BXH MINI (KIỂU OVERLAY ESPORTS, PHÓNG TO SẮC NÉT ĐỂ CHỤP SNIPPING TOOL)
+    # =========================================================================
+    def _build_tab_mini(self):
+        mb = self.data.get("mini_board", store.DEFAULT_MINI_BOARD)
+
+        container = tk.Frame(self.tab_mini, bg="#F5F7FA")
+        container.pack(fill="both", expand=True)
+
+        # Bên trái: vùng canvas có thanh cuộn để phóng to 150% - 200% vẫn chụp rõ nét
+        left_frame = tk.LabelFrame(
+            container,
+            text="  Xem trước BXH Mini  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#F5F7FA",
+            fg="#1F4E78",
+            padx=8,
+            pady=8,
+        )
+        left_frame.pack(side="left", fill="both", expand=True, padx=(0, 10))
+
+        canvas_wrap = tk.Frame(left_frame, bg="#E6ECF2")
+        canvas_wrap.pack(fill="both", expand=True)
+
+        self.mini_canvas = tk.Canvas(canvas_wrap, bg="#E6ECF2", highlightthickness=0)
+        sb_y = ttk.Scrollbar(canvas_wrap, orient="vertical", command=self.mini_canvas.yview)
+        sb_x = ttk.Scrollbar(canvas_wrap, orient="horizontal", command=self.mini_canvas.xview)
+        self.mini_canvas.configure(yscrollcommand=sb_y.set, xscrollcommand=sb_x.set)
+        self.mini_canvas.grid(row=0, column=0, sticky="nsew")
+        sb_y.grid(row=0, column=1, sticky="ns")
+        sb_x.grid(row=1, column=0, sticky="ew")
+        canvas_wrap.rowconfigure(0, weight=1)
+        canvas_wrap.columnconfigure(0, weight=1)
+
+        # Bên phải: bảng tùy chỉnh
+        right_frame = tk.LabelFrame(
+            container,
+            text="  Tùy chỉnh  ",
+            font=("Segoe UI", 10, "bold"),
+            bg="#F5F7FA",
+            fg="#1F4E78",
+            padx=12,
+            pady=10,
+            width=300,
+        )
+        right_frame.pack(side="right", fill="y")
+        right_frame.pack_propagate(False)
+
+        tk.Label(right_frame, text="Tiêu đề bảng:", font=("Segoe UI", 9, "bold"), bg="#F5F7FA").pack(anchor="w")
+        self.var_mini_title = tk.StringVar(value=mb.get("title", "LEADERBOARD"))
+        ent_t = ttk.Entry(right_frame, textvariable=self.var_mini_title, font=("Segoe UI", 10))
+        ent_t.pack(fill="x", pady=(2, 8))
+        ent_t.bind("<KeyRelease>", lambda _e: self._on_mini_setting_changed())
+
+        row_topn = tk.Frame(right_frame, bg="#F5F7FA")
+        row_topn.pack(fill="x", pady=(0, 8))
+        tk.Label(row_topn, text="Số đội tô màu (Top N):", font=("Segoe UI", 9, "bold"), bg="#F5F7FA").pack(side="left")
+        self.var_mini_topn = tk.IntVar(value=int(mb.get("top_n", 4)))
+        spin_topn = ttk.Spinbox(row_topn, from_=0, to=8, textvariable=self.var_mini_topn, width=4, font=("Segoe UI", 10), command=self._on_mini_setting_changed)
+        spin_topn.pack(side="right")
+        spin_topn.bind("<Return>", lambda _e: self._on_mini_setting_changed())
+        self.var_mini_topn.trace_add("write", lambda *_a: self._on_mini_setting_changed(save=False))
+
+        row_zoom = tk.Frame(right_frame, bg="#F5F7FA")
+        row_zoom.pack(fill="x", pady=(0, 8))
+        tk.Label(row_zoom, text="Tỉ lệ phóng to:", font=("Segoe UI", 9, "bold"), bg="#F5F7FA").pack(side="left")
+        self.var_mini_zoom = tk.StringVar(value=f"{int(mb.get('zoom', 150))}%")
+        cmb_zoom = ttk.Combobox(
+            row_zoom,
+            textvariable=self.var_mini_zoom,
+            values=["100%", "125%", "150%", "175%", "200%"],
+            state="readonly",
+            width=7,
+            font=("Segoe UI", 9),
+        )
+        cmb_zoom.pack(side="right")
+        cmb_zoom.bind("<<ComboboxSelected>>", lambda _e: self._on_mini_setting_changed())
+
+        self.var_mini_use_tags = tk.BooleanVar(value=bool(mb.get("use_tags", False)))
+        mode_row = tk.Frame(right_frame, bg="#F5F7FA")
+        mode_row.pack(fill="x", pady=(0, 6))
+        ttk.Radiobutton(mode_row, text="Tên đầy đủ", variable=self.var_mini_use_tags, value=False, command=self._on_mini_setting_changed).pack(side="left")
+        ttk.Radiobutton(mode_row, text="Tên viết tắt (Tag)", variable=self.var_mini_use_tags, value=True, command=self._on_mini_setting_changed).pack(side="left", padx=(10, 0))
+
+        # 8 ô Tag ngắn cho từng đội
+        tag_box = tk.LabelFrame(right_frame, text="  Tag ngắn (tuỳ chọn)  ", font=("Segoe UI", 9, "bold"), bg="#F5F7FA", fg="#1F4E78", padx=6, pady=4)
+        tag_box.pack(fill="x", pady=(2, 8))
+        self._mini_tag_vars = []
+        self._mini_tag_labels = []
+        for i in range(8):
+            r = tk.Frame(tag_box, bg="#F5F7FA")
+            r.pack(fill="x", pady=1)
+            lbl = tk.Label(r, text=f"T{i + 1}", font=("Segoe UI", 8), bg="#F5F7FA", fg="#333", width=16, anchor="w")
+            lbl.pack(side="left")
+            var = tk.StringVar()
+            ent = ttk.Entry(r, textvariable=var, width=8, font=("Segoe UI", 9))
+            ent.pack(side="right")
+            self._mini_tag_labels.append(lbl)
+            self._mini_tag_vars.append(var)
+
+        ttk.Button(right_frame, text="Lưu Tag & Cài đặt", command=self.save_mini_tags).pack(fill="x", pady=(0, 6))
+        tk.Button(
+            right_frame,
+            text="  Mở cửa sổ lớn để chụp  ",
+            font=("Segoe UI", 9, "bold"),
+            bg="#1F4E78",
+            fg="white",
+            activebackground="#163A5A",
+            activeforeground="white",
+            relief="flat",
+            pady=6,
+            cursor="hand2",
+            command=self.open_mini_popout,
+        ).pack(fill="x")
+
+    def _get_mini_settings(self):
+        title = self.var_mini_title.get().strip() or "LEADERBOARD"
+        try:
+            top_n = max(0, min(8, int(self.var_mini_topn.get())))
+        except (ValueError, tk.TclError):
+            top_n = 4
+        try:
+            zoom = max(100, min(250, int(self.var_mini_zoom.get().replace("%", "").strip())))
+        except ValueError:
+            zoom = 150
+        use_tags = bool(self.var_mini_use_tags.get())
+        return title, top_n, zoom, use_tags
+
+    def _on_mini_setting_changed(self, save=True):
+        title, top_n, zoom, use_tags = self._get_mini_settings()
+        self.data["mini_board"] = {"title": title, "top_n": top_n, "zoom": zoom, "use_tags": use_tags}
+        if save:
+            self._persist()
+        self.refresh_summary()
+
+    def _sync_mini_tag_editor(self):
+        if not self._mini_tag_vars:
+            return
+        roster = self.data.get("roster", store.empty_roster())
+        for i in range(8):
+            tname = (roster[i].get("team_name") or "").strip()
+            self._mini_tag_labels[i].config(text=(tname[:16] if tname else f"T{i + 1} (trống)"))
+            self._mini_tag_vars[i].set(roster[i].get("tag", ""))
+
+    def save_mini_tags(self):
+        roster = self.data.get("roster", store.empty_roster())
+        for i in range(8):
+            roster[i]["tag"] = self._mini_tag_vars[i].get().strip()
+        title, top_n, zoom, use_tags = self._get_mini_settings()
+        self.data["mini_board"] = {"title": title, "top_n": top_n, "zoom": zoom, "use_tags": use_tags}
+        self._persist()
+        self.refresh_mini_board()
+        self._set_status("Đã lưu Tag & cài đặt BXH Mini.")
+
+    def _draw_mini_board_on_canvas(self, canvas):
+        canvas.delete("all")
+        title, top_n, zoom, use_tags = self._get_mini_settings()
+        scale = zoom / 100.0
+
+        ranked, _match_count = store.compute_standings(self.data)
+        tag_map = {}
+        for entry in self.data.get("roster", []):
+            tn = (entry.get("team_name") or "").strip().lower()
+            tg = (entry.get("tag") or "").strip()
+            if tn and tg:
+                tag_map[tn] = tg
+
+        rows = []
+        for idx, (tname, s) in enumerate(ranked[:8], start=1):
+            disp = tag_map.get(tname.lower(), tname) if use_tags else tname
+            rows.append((idx, disp.upper(), f"{s['total_score']:g}"))
+        while len(rows) < 8:
+            rows.append((len(rows) + 1, "-", "-"))
+
+        # Tính chiều rộng tự động nếu hiển thị tên đội dài
+        max_name_len = max((len(r[1]) for r in rows), default=6)
+        base_name_w = max(145, min(280, max_name_len * 11 + 24)) if not use_tags else 135
+
+        pad_outer = round(10 * scale)
+        frame_pad = round(8 * scale)
+        header_h = round(34 * scale)
+        row_h = round(28 * scale)
+        gap = round(3 * scale)
+        rank_w = round(32 * scale)
+        name_w = round(base_name_w * scale)
+        score_w = round(68 * scale)
+        col_gap = round(3 * scale)
+
+        board_w = frame_pad * 2 + rank_w + col_gap + name_w + col_gap + score_w
+        board_h = frame_pad * 2 + header_h + 8 * row_h + 7 * gap
+        total_w = board_w + pad_outer * 2
+        total_h = board_h + pad_outer * 2
+
+        x0, y0 = pad_outer, pad_outer
+        # Khung nền đen kiểu broadcast
+        canvas.create_rectangle(x0, y0, x0 + board_w, y0 + board_h, fill="#090B0E", outline="#1F2937", width=max(1, round(2 * scale)))
+
+        # Tiêu đề
+        font_hdr = ("Segoe UI", max(10, round(15 * scale)), "bold")
+        canvas.create_text(x0 + board_w / 2, y0 + frame_pad + header_h / 2 - round(2 * scale), text=title, fill="#FFFFFF", font=font_hdr)
+
+        font_rank = ("Segoe UI", max(9, round(11 * scale)), "bold")
+        font_name = ("Segoe UI", max(9, round(11 * scale)), "bold")
+        font_score = ("Segoe UI", max(9, round(11 * scale)), "bold")
+
+        y = y0 + frame_pad + header_h + round(2 * scale)
+        for idx, disp_name, score_str in rows:
+            is_top = idx <= top_n
+            badge_bg = "#5EEAF0" if is_top else "#666B73"
+            badge_fg = "#111827" if is_top else "#F3F4F6"
+
+            rx1 = x0 + frame_pad
+            nx1 = rx1 + rank_w + col_gap
+            sx1 = nx1 + name_w + col_gap
+
+            # Ô số hạng
+            canvas.create_rectangle(rx1, y, rx1 + rank_w, y + row_h, fill=badge_bg, outline="")
+            canvas.create_text(rx1 + rank_w / 2, y + row_h / 2, text=str(idx), fill=badge_fg, font=font_rank)
+
+            # Ô tên đội
+            canvas.create_rectangle(nx1, y, nx1 + name_w, y + row_h, fill="#161A21", outline="")
+            canvas.create_text(nx1 + round(10 * scale), y + row_h / 2, text=disp_name, fill="#FFFFFF", font=font_name, anchor="w")
+
+            # Ô điểm
+            canvas.create_rectangle(sx1, y, sx1 + score_w, y + row_h, fill="#1E242E", outline="")
+            canvas.create_text(sx1 + score_w / 2, y + row_h / 2, text=score_str, fill="#FFFFFF", font=font_score)
+
+            y += row_h + gap
+
+        canvas.configure(width=total_w, height=total_h, scrollregion=(0, 0, total_w, total_h))
+
+    def refresh_mini_board(self):
+        if not hasattr(self, "mini_canvas"):
+            return
+        self._draw_mini_board_on_canvas(self.mini_canvas)
+        if self._mini_popout is not None and self._mini_popout.winfo_exists() and self._mini_popout_canvas is not None:
+            self._draw_mini_board_on_canvas(self._mini_popout_canvas)
+
+    def open_mini_popout(self):
+        if self._mini_popout is not None and self._mini_popout.winfo_exists():
+            self._mini_popout.lift()
+            self.refresh_mini_board()
+            return
+        win = tk.Toplevel(self)
+        win.title("BXH Mini")
+        win.configure(bg="#090B0E")
+        win.resizable(False, False)
+        c = tk.Canvas(win, bg="#090B0E", highlightthickness=0)
+        c.pack(padx=6, pady=6)
+        self._mini_popout = win
+        self._mini_popout_canvas = c
+        self._draw_mini_board_on_canvas(c)
+
+        def on_close():
+            self._mini_popout = None
+            self._mini_popout_canvas = None
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", on_close)
+
+    # =========================================================================
     # REFRESH HELPERS
     # =========================================================================
     def refresh_all(self, auto_select_recent=False):
@@ -770,16 +1036,22 @@ class TournamentApp(tk.Tk):
             self.tree_board.delete(item)
 
         team_names = []
+        top_n = max(0, min(8, int(self.data.get("mini_board", {}).get("top_n", 4))))
         for idx, (tname, s) in enumerate(ranked, start=1):
             team_names.append(tname)
-            tag = "top1" if idx == 1 else ("top2" if idx == 2 else ("top3" if idx == 3 else ""))
+            if idx == 1 and top_n >= 1:
+                tag = "top1"
+            elif idx <= top_n:
+                tag = "top_other"
+            else:
+                tag = ""
             pen_val = s["penalty"]
             pen_str = f"{pen_val:g}" if pen_val != 0 else "0"
             self.tree_board.insert(
                 "",
                 "end",
                 iid=tname,
-                values=(idx, tname, f"{s['kill_pts']:g}", pen_str, f"{s['total_score']:g}"),
+                values=(idx, tname, f"{s['kill_pts']:g}", f"{s['total_score']:g}", pen_str),
                 tags=(tag,) if tag else (),
             )
 
@@ -798,6 +1070,7 @@ class TournamentApp(tk.Tk):
                 iid=p["id"],
                 values=(p.get("team", ""), f"{float(p.get('points') or 0):g}", p.get("reason", ""), p.get("created_at", "")),
             )
+        self.refresh_mini_board()
 
     def load_roster_into_form(self):
         roster = self.data.get("roster", store.empty_roster())
@@ -808,6 +1081,7 @@ class TournamentApp(tk.Tk):
             for j in range(3):
                 self.roster_entries[i][j + 1].set(players[j] if j < len(players) else "")
             self.roster_entries[i][4].set(entry.get("sub", ""))
+        self._sync_mini_tag_editor()
 
     def refresh_analytics(self):
         self._analytics_cache = []
@@ -1482,12 +1756,14 @@ class TournamentApp(tk.Tk):
     # =========================================================================
     def save_roster_from_form(self):
         new_roster = []
+        old_roster = self.data.get("roster", store.empty_roster())
         for i, row_vars in enumerate(self.roster_entries):
             new_roster.append({
                 "id": f"T{i + 1}",
                 "team_name": row_vars[0].get().strip(),
                 "players": [row_vars[1].get().strip(), row_vars[2].get().strip(), row_vars[3].get().strip()],
                 "sub": row_vars[4].get().strip(),
+                "tag": old_roster[i].get("tag", "") if i < len(old_roster) else "",
             })
         self.data["roster"] = new_roster
         self._persist()

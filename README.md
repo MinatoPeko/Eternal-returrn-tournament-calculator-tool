@@ -18,7 +18,7 @@
 
 - **Tab 1 — Nhập trận:** tự dò `GameResult_.csv` trên mọi ổ đĩa Steam (hoặc chọn file CSV thủ công), liệt kê 10 trận Custom gần nhất và xem trước kết quả 8 đội.
 - **Tab 2 — Lịch sử & Chi tiết ván:** xem lại mọi ván đã lưu, sửa số ván, sửa tay `Kill Day 1`, hoặc xóa ván nhập nhầm (mọi ván có trong lịch sử đều được tính trực tiếp vào Tab 3).
-- **Tab 3 — Bảng tổng kết:** hiển thị gọn `Hạng | Tên đội | Kill Score | Penalty | Total Score`, quản lý danh sách trừ Penalty kèm lý do (thêm/xóa từng dòng), và xuất báo cáo Excel đủ 6 sheet (`Rules`, `Roster`, `Leaderboard`, `Matches`, `Recent_10_Matches`, `Match_Analytics`).
+- **Tab 3 — Bảng tổng kết:** hiển thị gọn `Hạng | Tên đội | Kill Score | Total Score | Penalty`, quản lý danh sách trừ Penalty kèm lý do (thêm/xóa từng dòng), và xuất báo cáo Excel đủ 6 sheet (`Rules`, `Roster`, `Leaderboard`, `Matches`, `Recent_10_Matches`, `Match_Analytics`).
 - **Tab 4 — Quản lý đội (Roster):** sửa trực tiếp 8 đội, 3 tuyển thủ chính và ô `Dự bị`. Trận đầu tiên tự điền 8 đội & 3 tuyển thủ chính (chừa ô `Dự bị`); các trận sau tự phát hiện **tên lạ cùng đội** và thêm vào ô `Dự bị` (hỗ trợ quét lại từ lịch sử ván).
 - **Tab 5 — Phân tích (22 chỉ số):** toàn bộ 22 thông số gốc CSV, ưu tiên cột quan trọng lên đầu, bấm tiêu đề cột để sắp xếp tăng/giảm, lọc theo ván hoặc tìm đội/tuyển thủ/tướng. Khi chọn **`Tất cả`**, tự gộp các dòng cùng tuyển thủ thành 1 dòng số liệu tổng.
 - **An toàn dữ liệu:** ghi JSON qua file tạm (`os.replace`), tự sao lưu vào `system/backups/` khi reset giải đấu, không còn lỗi khóa file Excel khi đang nhập trận.
