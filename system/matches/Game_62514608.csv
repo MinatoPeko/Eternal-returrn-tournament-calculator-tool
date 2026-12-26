@@ -1,0 +1,25 @@
+﻿rank, level, character, nickname, weapon, best weapon mastery, best weapon mastery level, total field kill, team kill, elimination, down can not eliminate, repeat down can not eliminate, down can eliminate, repeat down can eliminate, kill, assist, hunting, killer, gameId, teamName, tournament total score, tournament rank score, tournament kill score
+1, 20, Rio, MinatoPeko, , Defense, 20, 22, 22, 12, 9, 0, 1, 0, 5, 9, 79, , 62514608, Dơi Đột Biến, 27.5, 10, 17.5
+1, 20, Xuelin, Nopu, , Defense, 20, 22, 22, 12, 9, 0, 1, 0, 9, 7, 78, , 62514608, Dơi Đột Biến, 27.5, 10, 17.5
+1, 20, Hyunwoo, Ehekatl, , Defense, 20, 22, 22, 12, 9, 0, 1, 0, 8, 6, 51, , 62514608, Dơi Đột Biến, 27.5, 10, 17.5
+2, 19, Eleven, HuyLeni, , Defense, 19, 22, 22, 4, 17, 0, 1, 0, 2, 14, 28, Ehekatl, 62514608, Quạ Đột Biến, 20.5, 7, 13.5
+2, 20, Fenrir, thotocdo, , Defense, 20, 22, 22, 4, 17, 0, 1, 0, 14, 6, 57, Ehekatl, 62514608, Quạ Đột Biến, 20.5, 7, 13.5
+2, 20, Niah, Adinyan, , Defense, 20, 22, 22, 4, 17, 0, 1, 0, 6, 9, 82, Nopu, 62514608, Quạ Đột Biến, 20.5, 7, 13.5
+4, 18, Jackie, Lappland, , Defense, 18, 13, 13, 7, 5, 0, 1, 0, 6, 2, 40, Ehekatl, 62514608, Sói Đột Biến, 14.5, 4, 10.5
+4, 18, Adela, AnkWibu, , Defense, 18, 13, 13, 7, 5, 0, 1, 0, 3, 5, 21, MinatoPeko, 62514608, Sói Đột Biến, 14.5, 4, 10.5
+4, 19, Shoichi, Sayaaa, , Defense, 18, 13, 13, 7, 5, 0, 1, 0, 4, 6, 49, MinatoPeko, 62514608, Sói Đột Biến, 14.5, 4, 10.5
+5, 18, Lenore, ShowLuv, , Hunt, 18, 5, 5, 0, 3, 0, 2, 0, 3, 2, 69, Lappland, 62514608, Gà Đột Biến, 6.5, 3, 3.5
+5, 17, Garnet, Kasuyo, , Defense, 16, 5, 5, 0, 3, 0, 2, 0, 1, 1, 34, Nopu, 62514608, Gà Đột Biến, 6.5, 3, 3.5
+5, 19, Felix, Shiinai, , Defense, 18, 5, 5, 0, 3, 0, 2, 0, 1, 1, 56, AnkWibu, 62514608, Gà Đột Biến, 6.5, 3, 3.5
+6, 16, Xuelin, Shachi, , Defense, 16, 6, 6, 1, 2, 0, 3, 0, 3, 2, 20, AnkWibu, 62514608, Gấu Đột Biến, 7, 2, 5
+6, 14, Rio, Zinhaokf, , Defense, 15, 6, 6, 1, 2, 0, 3, 0, 2, 2, 34, Sayaaa, 62514608, Gấu Đột Biến, 7, 2, 5
+6, 16, Lenox, DoroChan, , Defense, 15, 6, 6, 1, 2, 0, 3, 0, 1, 4, 18, Sayaaa, 62514608, Gấu Đột Biến, 7, 2, 5
+7, 13, Justyna, Shiorin, , Defense, 11, 3, 3, 0, 1, 0, 2, 0, 1, 1, 35, Sayaaa, 62514608, Chó Đột Biến, 3.5, 1, 2.5
+7, 12, Hyejin, duckohello, , Defense, 11, 3, 3, 0, 1, 0, 2, 0, 1, 0, 18, Nopu, 62514608, Chó Đột Biến, 3.5, 1, 2.5
+7, 12, Xuelin, 14dayGlobalBan, , Defense, 12, 3, 3, 0, 1, 0, 2, 0, 1, 2, 13, Lappland, 62514608, Chó Đột Biến, 3.5, 1, 2.5
+8, 11, Mirka, IAmShovel, , Defense, 9, 4, 4, 0, 4, 0, 0, 0, 0, 2, 21, frostyfeett, 62514608, Robot Lumi, 2, 0, 2
+8, 10, Katja, xDia, , Defense, 8, 4, 4, 0, 4, 0, 0, 0, 3, 0, 13, Kokonan, 62514608, Robot Lumi, 2, 0, 2
+8, 9, Martina, Goma, , Defense, 8, 4, 4, 0, 4, 0, 0, 0, 1, 1, 2, Ehekatl, 62514608, Robot Lumi, 2, 0, 2
+3, 19, Isol, frostyfeett, , Defense, 19, 7, 7, 3, 1, 0, 3, 0, 3, 2, 60, , 62514608, Chồn B0-R1, 11.5, 5, 6.5
+3, 19, Aiden, Kokonan, , Defense, 18, 7, 7, 3, 1, 0, 3, 0, 2, 2, 54, Adinyan, 62514608, Chồn B0-R1, 11.5, 5, 6.5
+3, 19, Adina, Fiana, , Hunt, 20, 7, 7, 3, 1, 0, 3, 0, 2, 4, 73, thotocdo, 62514608, Chồn B0-R1, 11.5, 5, 6.5
